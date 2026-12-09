@@ -68,13 +68,13 @@ Open **Administration → Plugins → redmine_tg_chat → Configure**.
 - Use **Register Webhook & Bot Commands** to register the webhook and `/start_conversation`, `/stop_conversation`, `/status`, `/watch`, and `/help` command descriptions.
 - Use **Delete Webhook** to remove the Telegram webhook.
 
-The bot token, webhook secret, and proxy URL are encrypted in the Redmine `settings` table with `ActiveSupport::MessageEncryptor` and a key derived from `Rails.application.secret_key_base`. They are never stored as plaintext by the plugin. The plugin does not store secrets in files or environment variables.
+The bot token and webhook secret are encrypted in the Redmine `settings` table with `ActiveSupport::MessageEncryptor` and a key derived from `Rails.application.secret_key_base`. They are never stored as plaintext by the plugin. The active working proxy is stored in the proxy pool table and credentials are masked in the UI and logs. The plugin does not store secrets in files or environment variables.
 
 ## Proxy & Custom API Endpoint
 
 Configure an optional Telegram API base URL in **Administration → Plugins → redmine_tg_chat → Configure**. Leave it blank to use `https://api.telegram.org`. The base URL is used for Bot API requests and file downloads.
 
-The proxy URL field supports:
+The Configure page no longer has a manual Proxy URL field. The supported proxy pool and active proxy are managed by smart rotation. A pool proxy may use:
 
 - `http://[user:pass@]host[:port]`
 - `https://[user:pass@]host[:port]` for a TLS-wrapped HTTP proxy with `CONNECT`
@@ -100,9 +100,9 @@ https://raw.githubusercontent.com/iplocate/free-proxy-list/main/all-proxies.txt
 
 Bare `host:port` entries are converted according to the list filename: SOCKS5 lists become `socks5h://`, HTTP lists become `http://`, and HTTPS lists become `https://`. Public `socks5://` entries are upgraded to `socks5h://` so Telegram hostnames are resolved through the proxy rather than locally.
 
-In **Administration → Plugins → redmine_tg_chat → Configure**, enable smart proxy rotation and adjust the proxy list URLs, probe timeout, and maximum candidates per scan. **Refresh proxy lists** imports and reconciles the pool. **Find working proxy** force-tests candidates and pins the winning proxy. Pool status shows the active masked proxy, last success time, and total/active/unchecked/failed counts.
+In **Administration → Plugins → redmine_tg_chat → Configure**, enable smart proxy rotation and adjust the proxy list URLs, probe timeout, and maximum candidates per scan. **Refresh proxy lists** imports and reconciles the pool. **Find working proxy** starts an asynchronous background scan: the page shows the processed proxy addresses live, their success/failure status, error reason, and probe duration. The winning proxy is automatically saved and displayed as the read-only active working proxy. Pool status shows the active masked proxy, last success time, and total/active/unchecked/failed counts. There is no manual Proxy URL field.
 
-After installing or upgrading this plugin, run the normal Redmine plugin migration to create `tg_chat_proxy_entries`:
+After installing or upgrading this plugin, run the normal Redmine plugin migration to create `tg_chat_proxy_entries` and `tg_chat_proxy_scans`:
 
 ```bash
 bundle exec rake redmine:plugins:migrate NAME=redmine_tg_chat RAILS_ENV=production

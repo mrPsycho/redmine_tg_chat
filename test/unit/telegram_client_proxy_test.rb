@@ -43,11 +43,16 @@ class TelegramClientProxyTest < ActiveSupport::TestCase
     masked = RedmineTgChat::Socks5HTTP.masked_proxy_url('socks5h://alice:p%40ss@proxy.example:1081')
     assert_equal 'socks5h://***@proxy.example:1081', masked
 
-    RedmineTgChat::Configuration.stub(:proxy_url, 'https://alice:secret@proxy.example:8443') do
-      RedmineTgChat::Configuration.stub(:proxy_configured?, true) do
-        assert_equal 'https://***@proxy.example:8443', RedmineTgChat::Configuration.masked_proxy_url
-      end
+    RedmineTgChat::Configuration.stub(:active_proxy_url, 'https://alice:secret@proxy.example:8443') do
+      assert_equal 'https://***@proxy.example:8443', RedmineTgChat::Configuration.masked_proxy_url
     end
+  end
+
+  def test_explicit_proxy_url_is_used_without_rotation
+    client = RedmineTgChat::TelegramClient.new(proxy_url: 'socks5h://alice:secret@proxy.example:1080')
+
+    assert_equal 'socks5h://alice:secret@proxy.example:1080', client.instance_variable_get(:@proxy_url)
+    assert_equal false, client.instance_variable_get(:@use_proxy_rotation)
   end
 
   def test_socks5_no_auth_ipv4_handshake

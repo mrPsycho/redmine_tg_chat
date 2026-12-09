@@ -20,6 +20,9 @@ post 'redmine_tg_chat/admin/refresh_proxies',
 post 'redmine_tg_chat/admin/rotate_proxy',
      to: 'tg_chat_admin#rotate_proxy',
      as: :redmine_tg_chat_rotate_proxy
+get 'redmine_tg_chat/admin/proxy_scan_status',
+    to: 'tg_chat_admin#proxy_scan_status',
+    as: :redmine_tg_chat_proxy_scan_status
 
 patch 'projects/:project_id/tg_chat_settings',
       to: 'tg_chat_project_settings#update',

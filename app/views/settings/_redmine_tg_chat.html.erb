@@ -22,24 +22,6 @@
                        placeholder: 'https://api.telegram.org', size: 60 %>
   </p>
 
-  <% proxy_configured = RedmineTgChat::Configuration.proxy_configured? %>
-  <p>
-    <label><%= l(:label_redmine_tg_chat_proxy_url) %></label>
-    <%= password_field_tag 'settings[proxy_url]', '', autocomplete: 'new-password', size: 60 %>
-    <% if proxy_configured %>
-      <span class="badge badge-status-on"><%= l(:label_redmine_tg_chat_configured_encrypted) %></span>
-      <code><%= h(RedmineTgChat::Configuration.masked_proxy_url) %></code>
-      <label class="inline">
-        <%= check_box_tag 'settings[clear_proxy_url]', '1', false %>
-        <%= l(:label_redmine_tg_chat_clear_proxy) %>
-      </label>
-    <% else %>
-      <span class="badge"><%= l(:label_redmine_tg_chat_not_configured) %></span>
-    <% end %>
-    <br>
-    <span class="info"><%= l(:text_redmine_tg_chat_proxy_url_hint) %></span>
-  </p>
-
   <p>
     <label><%= l(:label_redmine_tg_chat_webhook_url) %></label>
     <%= text_field_tag 'settings[webhook_url]', settings['webhook_url'],
@@ -111,21 +93,17 @@
     <% active_entry = TgChatProxyEntry.active_entry %>
     <p>
       <label><%= l(:label_redmine_tg_chat_active_proxy) %></label>
-      <% if active_entry %>
-        <code><%= h(RedmineTgChat::Socks5HTTP.masked_proxy_url(active_entry.proxy_url)) %></code>
-        <% if active_entry.last_succeeded_at %>
-          <span class="info">
-            <%= l(:label_redmine_tg_chat_last_succeeded) %>: <%= format_time(active_entry.last_succeeded_at) %>
-          </span>
-        <% end %>
-      <% else %>
-        <span class="badge"><%= l(:label_redmine_tg_chat_no_active_proxy) %></span>
+      <code id="tg-chat-active-proxy"><%= h(RedmineTgChat::Configuration.masked_proxy_url || l(:label_redmine_tg_chat_no_active_proxy)) %></code>
+      <% if active_entry&.last_succeeded_at %>
+        <span class="info">
+          <%= l(:label_redmine_tg_chat_last_succeeded) %>: <%= format_time(active_entry.last_succeeded_at) %>
+        </span>
       <% end %>
     </p>
     <p>
       <label><%= l(:label_redmine_tg_chat_proxy_pool) %></label>
-      <%= l(:text_redmine_tg_chat_proxy_pool_counts,
-            total: stats[:total], unchecked: stats[:unchecked], failed: stats[:failed], active: stats[:active]) %>
+      <span id="tg-chat-proxy-stats"><%= l(:text_redmine_tg_chat_proxy_pool_counts,
+            total: stats[:total], unchecked: stats[:unchecked], failed: stats[:failed], active: stats[:active]) %></span>
     </p>
   <% else %>
     <p><span class="warning"><%= l(:text_redmine_tg_chat_proxy_migration_required) %></span></p>
@@ -137,12 +115,117 @@
                 method: :post,
                 data: { turbo_method: :post },
                 class: 'icon icon-reload' %>
-    <%= link_to l(:label_redmine_tg_chat_find_working_proxy),
-                redmine_tg_chat_rotate_proxy_path,
-                method: :post,
-                data: { turbo_method: :post },
-                class: 'icon icon-test' %>
+    <button type="button" id="tg-chat-find-proxy-btn" class="icon icon-test"><%= l(:label_redmine_tg_chat_find_working_proxy) %></button>
   </p>
+
+  <div id="tg-chat-proxy-scan-panel" class="box"
+       data-scan-status-url="<%= h(redmine_tg_chat_proxy_scan_status_path(format: :json)) %>"
+       data-start-url="<%= h(redmine_tg_chat_rotate_proxy_path(format: :json)) %>"
+       data-scanning="<%= h(l(:text_redmine_tg_chat_proxy_scan_scanning)) %>"
+       data-found="<%= h(l(:text_redmine_tg_chat_proxy_scan_found)) %>"
+       data-failed="<%= h(l(:text_redmine_tg_chat_proxy_scan_failed)) %>"
+       data-no-active="<%= h(l(:label_redmine_tg_chat_no_active_proxy)) %>"
+       data-pool-template="<%= h(l(:text_redmine_tg_chat_proxy_pool_counts, total: '%{total}', unchecked: '%{unchecked}', failed: '%{failed}', active: '%{active}')) %>">
+    <p id="tg-chat-proxy-scan-status"><%= l(:text_redmine_tg_chat_proxy_scan_idle) %></p>
+    <div id="tg-chat-proxy-scan-log" style="max-height:220px; overflow-y:auto; font-family:monospace; white-space:pre-wrap;"></div>
+  </div>
+
+  <% initial_scan = TgChatProxyScan.latest_active_or_recent if TgChatProxyScan.table_exists? %>
+  <script>
+    (function () {
+      var panel = document.getElementById('tg-chat-proxy-scan-panel');
+      if (!panel) return;
+
+      var statusLine = document.getElementById('tg-chat-proxy-scan-status');
+      var logLine = document.getElementById('tg-chat-proxy-scan-log');
+      var activeProxy = document.getElementById('tg-chat-active-proxy');
+      var poolStats = document.getElementById('tg-chat-proxy-stats');
+      var findButton = document.getElementById('tg-chat-find-proxy-btn');
+      var pollingTimer = null;
+
+      function setStatus(scan) {
+        if (!scan) return;
+        if (scan.status === 'running') {
+          statusLine.textContent = panel.dataset.scanning + ' ' + scan.scanned_count + ' / ' + scan.max_candidates + ' checked';
+        } else if (scan.status === 'completed') {
+          statusLine.textContent = panel.dataset.found + ' ' + (scan.found_proxy || '');
+        } else {
+          statusLine.textContent = panel.dataset.failed + ': ' + (scan.error_message || '');
+        }
+      }
+
+      function renderLog(entries) {
+        logLine.textContent = '';
+        (entries || []).forEach(function (entry) {
+          var marker = entry.status === 'ok' ? '✓' : '✗';
+          var detail = entry.error ? ' - ' + entry.error : '';
+          logLine.append(document.createTextNode(marker + ' ' + entry.proxy_url + ' (' + entry.duration_ms + ' ms)' + detail + '\n'));
+        });
+        logLine.scrollTop = logLine.scrollHeight;
+      }
+
+      function updatePayload(payload) {
+        if (!payload) return;
+        if (activeProxy) activeProxy.textContent = payload.active_proxy || panel.dataset.noActive;
+        if (poolStats && payload.stats) {
+          poolStats.textContent = panel.dataset.poolTemplate
+            .replace('%{total}', payload.stats.total)
+            .replace('%{unchecked}', payload.stats.unchecked)
+            .replace('%{failed}', payload.stats.failed)
+            .replace('%{active}', payload.stats.active);
+        }
+        if (payload.scan) {
+          setStatus(payload.scan);
+          renderLog(payload.scan.processed);
+        }
+      }
+
+      function poll(scanId) {
+        window.clearTimeout(pollingTimer);
+        var url = panel.dataset.scanStatusUrl + (scanId ? '&scan_id=' + encodeURIComponent(scanId) : '');
+        fetch(url, { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
+          .then(function (response) { return response.json(); })
+          .then(function (payload) {
+            updatePayload(payload);
+            if (payload.scan && payload.scan.status === 'running') {
+              pollingTimer = window.setTimeout(function () { poll(payload.scan.id); }, 1000);
+            } else if (findButton) {
+              findButton.disabled = false;
+            }
+          })
+          .catch(function () {
+            pollingTimer = window.setTimeout(function () { poll(scanId); }, 1000);
+          });
+      }
+
+      if (findButton) {
+        findButton.addEventListener('click', function () {
+          findButton.disabled = true;
+          var csrf = document.querySelector('meta[name="csrf-token"]');
+          fetch(panel.dataset.startUrl, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+              'Accept': 'application/json',
+              'X-CSRF-Token': csrf ? csrf.content : ''
+            }
+          }).then(function (response) { return response.json(); })
+            .then(function (payload) {
+              updatePayload(payload);
+              poll(payload.scan ? payload.scan.id : null);
+            })
+            .catch(function () {
+              findButton.disabled = false;
+              statusLine.textContent = panel.dataset.failed;
+            });
+        });
+      }
+
+      <% if initial_scan&.status == 'running' %>
+      poll(<%= initial_scan.id %>);
+      <% end %>
+    })();
+  </script>
 </div>
 
 <div class="contextual">

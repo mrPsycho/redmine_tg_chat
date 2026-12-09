@@ -142,7 +142,7 @@ module RedmineTgChat
       end
     end
 
-    def find_working_proxy!(force_rotate: false)
+    def find_working_proxy!(force_rotate: false, on_batch: nil)
       refresh_lists! if TgChatProxyEntry.table_exists? && TgChatProxyEntry.count.zero?
       return nil unless TgChatProxyEntry.table_exists?
 
@@ -168,6 +168,16 @@ module RedmineTgChat
         candidates = candidates.first(batch_limit)
         results = probe_batch(candidates)
         scanned += candidates.length
+
+        batch_results = candidates.zip(results).map do |entry, result|
+          {
+            'proxy_url' => RedmineTgChat::Socks5HTTP.mask_proxy_url(entry.proxy_url),
+            'status' => result[:success] ? 'ok' : 'failed',
+            'error' => result[:success] ? nil : safe_error_text(result[:error]),
+            'duration_ms' => result[:duration_ms]
+          }
+        end
+        on_batch.call(batch_results) if on_batch
 
         fastest = nil
         candidates.zip(results).each do |entry, result|
@@ -214,8 +224,6 @@ module RedmineTgChat
       end
 
       response.is_a?(Net::HTTPSuccess)
-    rescue StandardError
-      false
     end
 
     def fetch_url(url, hop = 0)
@@ -265,10 +273,10 @@ module RedmineTgChat
           begin
             success = probe_proxy(entry.proxy_url)
             elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
-            { success: success, elapsed: elapsed, error: success ? nil : IOError.new('Proxy probe failed') }
+            { success: success, elapsed: elapsed, duration_ms: (elapsed * 1000).round, error: success ? nil : IOError.new('Proxy probe failed') }
           rescue StandardError => e
             elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
-            { success: false, elapsed: elapsed, error: e }
+            { success: false, elapsed: elapsed, duration_ms: (elapsed * 1000).round, error: e }
           end
         end
       end

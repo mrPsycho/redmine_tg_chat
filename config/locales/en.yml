@@ -36,7 +36,7 @@ en:
   label_redmine_tg_chat_proxy_list_urls: Proxy list URLs (one per line)
   label_redmine_tg_chat_proxy_probe_timeout: Probe timeout (seconds)
   label_redmine_tg_chat_proxy_max_candidates: Max proxies per scan
-  label_redmine_tg_chat_active_proxy: Active sticky proxy
+  label_redmine_tg_chat_active_proxy: Active Working Proxy (auto-populated)
   label_redmine_tg_chat_last_succeeded: Last succeeded
   label_redmine_tg_chat_no_active_proxy: No active proxy
   label_redmine_tg_chat_proxy_pool: Proxy pool
@@ -47,6 +47,10 @@ en:
   text_redmine_tg_chat_proxy_url_hint: "Supported schemes: http://, https://, socks5://, socks5h://. Credentials are encrypted and redacted when displayed."
   text_redmine_tg_chat_proxy_migration_required: Run database migrations to enable the smart proxy pool.
   text_redmine_tg_chat_proxy_pool_counts: "Total: %{total} / Active: %{active} / Unchecked: %{unchecked} / Failed: %{failed}"
+  text_redmine_tg_chat_proxy_scan_idle: Proxy scan is idle.
+  text_redmine_tg_chat_proxy_scan_scanning: Scanning proxies...
+  text_redmine_tg_chat_proxy_scan_found: "Found working proxy:"
+  text_redmine_tg_chat_proxy_scan_failed: Proxy scan failed
   text_telegram_username_info: "Telegram username without @. Used to link Telegram messages and /watch requests to this Redmine user."
   field_telegram_username: Telegram username
 
@@ -57,6 +61,7 @@ en:
   notice_redmine_tg_chat_project_settings_saved: Telegram Chat project settings were saved.
   notice_redmine_tg_chat_proxies_refreshed: "Proxy lists refreshed: %{added} added, %{total} in pool."
   notice_redmine_tg_chat_proxy_pinned: "Working proxy pinned: %{proxy}"
+  notice_redmine_tg_chat_proxy_scan_started: Proxy discovery scan started in the background.
 
   error_redmine_tg_chat_test_connection: Telegram connection failed; no bot username was returned.
   error_redmine_tg_chat_test_connection_detail: "Telegram connection failed: %{message}"

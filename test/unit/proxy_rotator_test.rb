@@ -3,6 +3,7 @@ require File.expand_path('../test_helper', __dir__)
 class ProxyRotatorTest < ActiveSupport::TestCase
   def setup
     TgChatProxyEntry.delete_all if TgChatProxyEntry.table_exists?
+    TgChatProxyScan.delete_all if defined?(TgChatProxyScan) && TgChatProxyScan.table_exists?
   end
 
   def test_proxy_list_urls_fall_back_to_defaults
@@ -40,6 +41,45 @@ class ProxyRotatorTest < ActiveSupport::TestCase
     assert_equal ['socks5h://1.2.3.4:1080'], socks
     assert_equal ['https://2.3.4.5:443'], https
     assert_equal ['http://3.4.5.6:8080'], http
+  end
+
+  def test_find_working_proxy_reports_batched_results
+    rotator = RedmineTgChat::ProxyRotator.new
+    entries = [
+      TgChatProxyEntry.create!(proxy_url: 'socks5h://alice:secret@1.2.3.4:1080', status: 'unchecked', position: 1),
+      TgChatProxyEntry.create!(proxy_url: 'http://proxy.example:8080', status: 'unchecked', position: 2)
+    ]
+    batches = []
+
+    rotator.stub(:probe_batch, [
+      { success: true, elapsed: 0.12, duration_ms: 120, error: nil },
+      { success: false, elapsed: 0.08, duration_ms: 80, error: Errno::ECONNREFUSED.new }
+    ]) do
+      winner = rotator.find_working_proxy!(force_rotate: true, on_batch: ->(batch) { batches << batch })
+      assert_equal entries.first, winner
+    end
+
+    assert_equal 'ok', batches.first.first['status']
+    assert_equal 'failed', batches.first.second['status']
+    assert_equal 120, batches.first.first['duration_ms']
+    assert_includes batches.first.first['proxy_url'], '***@'
+  end
+
+  def test_proxy_scan_append_and_status_helpers
+    if TgChatProxyScan.table_exists?
+      scan = TgChatProxyScan.create!(status: 'running', max_candidates: 40, started_at: Time.current, processed_log: '[]')
+      scan.append_processed!([
+        { 'proxy_url' => 'socks5h://***@1.2.3.4:1080', 'status' => 'ok', 'error' => nil, 'duration_ms' => 100 }
+      ])
+      assert_equal 1, scan.reload.scanned_count
+      assert_equal 1, scan.processed_entries.length
+      assert_equal 'running', scan.as_status_json[:status]
+
+      scan.update!(started_at: 10.minutes.ago)
+      assert scan.stale_running?
+      assert_equal scan, TgChatProxyScan.latest_active_or_recent
+      assert_equal 'failed', scan.reload.status
+    end
   end
 
   def test_proxy_transport_error_classification

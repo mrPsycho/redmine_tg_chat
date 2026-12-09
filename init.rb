@@ -13,7 +13,6 @@ Redmine::Plugin.register :redmine_tg_chat do
     'fallback_user_id' => '',
     'webhook_url' => '',
     'api_base_url' => '',
-    'proxy_url_encrypted' => '',
     'proxy_rotation_enabled' => '0',
     'proxy_list_urls' => "https://raw.githubusercontent.com/iplocate/free-proxy-list/main/protocols/socks5.txt\nhttps://raw.githubusercontent.com/iplocate/free-proxy-list/main/all-proxies.txt",
     'proxy_probe_timeout' => '4',

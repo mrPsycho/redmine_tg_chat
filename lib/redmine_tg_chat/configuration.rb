@@ -39,11 +39,20 @@ module RedmineTgChat
     end
 
     def proxy_url
-      RedmineTgChat::SecretStore.decrypt(setting(:proxy_url_encrypted))
+      return nil unless proxy_rotation_enabled?
+      return nil unless defined?(TgChatProxyEntry) && TgChatProxyEntry.table_exists?
+
+      TgChatProxyEntry.active_entry&.proxy_url
     end
 
     def proxy_configured?
       proxy_url.present?
+    end
+
+    def active_proxy_url
+      return nil unless defined?(TgChatProxyEntry) && TgChatProxyEntry.table_exists?
+
+      TgChatProxyEntry.active_entry&.proxy_url
     end
 
     def proxy_rotation_enabled?
@@ -65,10 +74,8 @@ module RedmineTgChat
     end
 
     def masked_proxy_url
-      return nil unless proxy_configured?
-
-      RedmineTgChat::Socks5HTTP.masked_proxy_url(proxy_url)
-    rescue ArgumentError
+      RedmineTgChat::Socks5HTTP.masked_proxy_url(active_proxy_url)
+    rescue ArgumentError, NameError
       nil
     end
 

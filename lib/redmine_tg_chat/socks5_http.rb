@@ -38,6 +38,10 @@ module RedmineTgChat
       "#{proxy.scheme}://#{credentials}#{proxy.host}:#{proxy.port}"
     end
 
+    def mask_proxy_url(raw_url)
+      masked_proxy_url(raw_url)
+    end
+
     def redact_credentials(message)
       text = message.to_s.dup
       text.gsub!(%r{([a-z][a-z0-9+.-]*://)([^/@\s:]+):([^@\s]+)@}i, '\1***:***@')

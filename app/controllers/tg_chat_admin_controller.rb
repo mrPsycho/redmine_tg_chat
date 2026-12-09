@@ -59,18 +59,68 @@ class TgChatAdminController < ApplicationController
   end
 
   def rotate_proxy
-    winner = RedmineTgChat::ProxyRotator.new.find_working_proxy!(force_rotate: true)
-    if winner
-      masked = RedmineTgChat::Socks5HTTP.masked_proxy_url(winner.proxy_url)
-      flash[:notice] = l(:notice_redmine_tg_chat_proxy_pinned, proxy: masked)
+    if TgChatProxyScan.table_exists?
+      scan = TgChatProxyScan.where(status: 'running').order(created_at: :desc, id: :desc).first
+      if scan&.stale_running?
+        scan.update!(status: 'failed', error_message: 'Proxy scan timed out', finished_at: Time.current)
+        scan = nil
+      end
+
+      unless scan
+        scan = TgChatProxyScan.create!(
+          status: 'running',
+          max_candidates: RedmineTgChat::Configuration.proxy_max_candidates_per_scan,
+          started_at: Time.current,
+          processed_log: '[]'
+        )
+        TgChatFindProxyJob.perform_later(scan.id)
+      end
+
+      respond_to do |format|
+        format.json { render json: build_proxy_scan_payload(scan) }
+        format.html do
+          redirect_to plugin_settings_path(:redmine_tg_chat),
+                      notice: l(:notice_redmine_tg_chat_proxy_scan_started)
+        end
+      end
     else
-      flash[:error] = l(:error_redmine_tg_chat_proxy_not_found)
+      respond_to do |format|
+        format.json { render json: { error: 'Proxy scan migrations are not installed' }, status: :unprocessable_entity }
+        format.html do
+          redirect_to plugin_settings_path(:redmine_tg_chat),
+                      alert: l(:text_redmine_tg_chat_proxy_migration_required)
+        end
+      end
     end
-    redirect_to plugin_settings_path(:redmine_tg_chat)
-  rescue StandardError => e
-    flash[:error] = l(:error_redmine_tg_chat_proxy_not_found_detail,
-                      message: RedmineTgChat::TelegramClient.safe_error_message(e))
-    redirect_to plugin_settings_path(:redmine_tg_chat)
+  end
+
+  def proxy_scan_status
+    scan = if TgChatProxyScan.table_exists?
+             TgChatProxyScan.find_by(id: params[:scan_id]) if params[:scan_id].present?
+             scan = TgChatProxyScan.latest_active_or_recent unless scan
+             scan
+           end
+
+    active_entry = TgChatProxyEntry.active_entry if TgChatProxyEntry.table_exists?
+    stats = TgChatProxyEntry.table_exists? ? TgChatProxyEntry.stats : nil
+
+    render json: {
+      scan: scan&.as_status_json,
+      active_proxy: RedmineTgChat::Configuration.masked_proxy_url,
+      active_since: active_entry&.last_succeeded_at&.iso8601,
+      stats: stats
+    }
+  end
+
+  private
+
+  def build_proxy_scan_payload(scan)
+    {
+      scan: scan&.as_status_json,
+      active_proxy: RedmineTgChat::Configuration.masked_proxy_url,
+      active_since: (TgChatProxyEntry.active_entry.last_succeeded_at.iso8601 if TgChatProxyEntry.table_exists? && TgChatProxyEntry.active_entry&.last_succeeded_at),
+      stats: (TgChatProxyEntry.stats if TgChatProxyEntry.table_exists?)
+    }
   end
 
   def ensure_bot_user
