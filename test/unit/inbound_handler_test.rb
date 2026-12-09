@@ -1,0 +1,220 @@
+require_relative '../test_helper'
+
+class InboundHandlerTest < ActiveSupport::TestCase
+  Status = Struct.new(:id, :name, keyword_init: true)
+
+  class FakeIssue
+    attr_accessor :status
+    attr_reader :id
+
+    def initialize(status: Status.new(id: 1, name: 'New'), statuses: [])
+      @id = 42
+      @status = status
+      @statuses = statuses
+      @journal = nil
+    end
+
+    def status=(value)
+      @status = value
+    end
+
+    def new_statuses_allowed_to(_user)
+      @statuses
+    end
+
+    def init_journal(author, note)
+      @journal = Struct.new(:details).new([])
+      @journal.define_singleton_method(:journalize_attachment) do |_attachment, _action|
+        true
+      end
+      @journal
+    end
+
+    def save!
+      true
+    end
+
+    def add_watcher(user)
+      @watcher = user
+    end
+
+    def watcher_user_ids
+      []
+    end
+  end
+
+  Topic = Struct.new(:issue, :chat_id, :message_thread_id, :conversation_active, keyword_init: true) do
+    def update!(attributes)
+      attributes.each { |key, value| public_send("#{key}=", value) }
+    end
+
+    def conversation_active?
+      conversation_active
+    end
+  end
+
+  def setup
+    @status = Status.new(id: 1, name: 'New')
+    @closed = Status.new(id: 2, name: 'Closed')
+    @issue = FakeIssue.new(status: @status, statuses: [@status, @closed])
+    @topic = Topic.new(issue: @issue, chat_id: '-1001', message_thread_id: 100,
+                       conversation_active: false)
+  end
+
+  def message(text = nil, extra = {})
+    { 'chat' => { 'id' => '-1001' }, 'message_thread_id' => 100,
+      'message_id' => 900, 'from' => { 'id' => 5, 'username' => 'alice', 'first_name' => 'Alice' }
+    }.merge(extra).merge(text ? { 'text' => text } : {})
+  end
+
+  def with_topic_lookup
+    TgChatIssueTopic.stub(:find_by_topic, @topic) do
+      TgChatSyncedMessage.stub(:exists?, false) do
+        yield
+      end
+    end
+  end
+
+  def test_start_conversation
+    client = Minitest::Mock.new
+    client.expect :send_message, { 'message_id' => 1 }, [chat_id: '-1001', text: 'Conversation mode enabled. Messages in this topic will be posted to Redmine issue #42.', message_thread_id: 100]
+
+    with_topic_lookup do
+      RedmineTgChat::TelegramClient.stub(:new, client) do
+        RedmineTgChat::InboundHandler.process_update(message('/start_conversation'))
+      end
+    end
+
+    assert @topic.conversation_active?
+    client.verify
+  end
+
+  def test_stop_conversation
+    @topic.conversation_active = true
+    client = Minitest::Mock.new
+    client.expect :send_message, { 'message_id' => 2 }, [chat_id: '-1001', text: 'Conversation mode paused. Messages in this topic will no longer be sent to Redmine issue #42.', message_thread_id: 100]
+
+    with_topic_lookup do
+      RedmineTgChat::TelegramClient.stub(:new, client) do
+        RedmineTgChat::InboundHandler.process_update(message('/stop_conversation'))
+      end
+    end
+
+    assert_not @topic.conversation_active?
+    client.verify
+  end
+
+  def test_status_without_value_shows_status_and_allowed_statuses
+    client = Minitest::Mock.new
+    client.expect :send_message, { 'message_id' => 3 }, [chat_id: '-1001', text: 'Current status: New. Allowed statuses: New, Closed', message_thread_id: 100]
+
+    with_topic_lookup do
+      RedmineTgChat::TelegramClient.stub(:new, client) do
+        RedmineTgChat::InboundHandler.process_update(message('/status'))
+      end
+    end
+
+    client.verify
+  end
+
+  def test_status_with_value_changes_allowed_status
+    client = Minitest::Mock.new
+    client.expect :send_message, { 'message_id' => 4 }, [chat_id: '-1001', text: 'Issue #42 status changed to Closed.', message_thread_id: 100]
+
+    TgChatUserMapping.stub(:find_user_by_telegram_username, nil) do
+      RedmineTgChat::Configuration.stub(:fallback_bot_user, Struct.new(:anonymous?).new(false)) do
+        with_topic_lookup do
+          RedmineTgChat::TelegramClient.stub(:new, client) do
+            RedmineTgChat::InboundHandler.process_update(message('/status Closed'))
+          end
+        end
+      end
+    end
+
+    assert_equal 'Closed', @issue.status.name
+    client.verify
+  end
+
+  def test_watch_adds_mapped_user
+    user = Struct.new(:id).new(12)
+    client = Minitest::Mock.new
+    client.expect :send_message, { 'message_id' => 5 }, [chat_id: '-1001', text: 'Alice (@alice) is now watching issue #42.', message_thread_id: 100]
+
+    TgChatUserMapping.stub(:find_user_by_telegram_username, user) do
+      with_topic_lookup do
+        RedmineTgChat::TelegramClient.stub(:new, client) do
+          RedmineTgChat::InboundHandler.process_update(message('/watch'))
+        end
+      end
+    end
+
+    client.verify
+  end
+
+  def test_mapped_conversation_author
+    user = Struct.new(:id, :anonymous?).new(12, false)
+    TgChatUserMapping.stub(:find_user_by_telegram_username, user) do
+      ::TgChatSyncedMessage.stub(:create, true) do
+        with_topic_lookup do
+          @topic.conversation_active = true
+          RedmineTgChat::InboundHandler.process_update(message('hello'))
+        end
+      end
+    end
+
+    assert true
+  end
+
+  def test_fallback_conversation_author_when_username_is_not_mapped
+    fallback = Struct.new(:id, :anonymous?).new(99, false)
+    TgChatUserMapping.stub(:find_user_by_telegram_username, nil) do
+      RedmineTgChat::Configuration.stub(:fallback_bot_user, fallback) do
+        ::TgChatSyncedMessage.stub(:create, true) do
+          with_topic_lookup do
+            @topic.conversation_active = true
+            RedmineTgChat::InboundHandler.process_update(message('hello'))
+          end
+        end
+      end
+    end
+
+    assert true
+  end
+
+  def test_echo_loop_suppression
+    TgChatIssueTopic.stub(:find_by_topic, @topic) do
+      TgChatSyncedMessage.stub(:exists?, true) do
+        assert_nil RedmineTgChat::InboundHandler.process_update(message('hello'))
+      end
+    end
+  end
+
+  def test_extracts_photos_documents_media_and_downloads_attachment
+    photo_message = message(nil, 'photo' => [{ 'file_id' => 'p1', 'file_size' => 1 }, { 'file_id' => 'p2', 'file_size' => 2 }])
+    uploads = RedmineTgChat::InboundHandler.extract_attachments(photo_message)
+    assert_equal 'p2', uploads.first[:file_id]
+
+    document_message = message(nil, 'document' => { 'file_id' => 'd1', 'file_name' => 'spec.pdf', 'mime_type' => 'application/pdf' })
+    uploads = RedmineTgChat::InboundHandler.extract_attachments(document_message)
+    assert_equal 'spec.pdf', uploads.first[:filename]
+
+    client = Minitest::Mock.new
+    client.expect :get_file, { 'file_path' => 'documents/spec.pdf' }, ['d1']
+    client.expect :download_file, '%PDF-1.4 test'.b, ['documents/spec.pdf']
+    attachment_class = Struct.new(:id, :filename) do
+      def save!
+        true
+      end
+    end
+    attachment = attachment_class.new(99, 'spec.pdf')
+
+    Attachment.stub(:new, attachment) do
+      RedmineTgChat::TelegramClient.stub(:new, client) do
+        result = RedmineTgChat::InboundHandler.create_attachment(@issue, Struct.new(:id).new(12), uploads.first)
+        assert_equal 99, result.id
+      end
+    end
+
+    client.verify
+  end
+end

@@ -1,0 +1,17 @@
+*.gem
+*.rbc
+/.bundle/
+/log/*.log
+/log/*.pid
+/pkg/
+/tmp/
+/vendor/bundle/
+.ruby-version
+.ruby-gemset
+/.idea/
+/.vscode/
+.DS_Store
+*.swp
+*~
+.env
+.env.*

@@ -1,0 +1,43 @@
+ru:
+  label_redmine_tg_chat: Telegram-чат
+  label_redmine_tg_chat_bot_token: Токен Telegram-бота
+  label_redmine_tg_chat_configured_encrypted: Настроен (зашифрован)
+  label_redmine_tg_chat_not_configured: Не настроен
+  label_redmine_tg_chat_clear_token: Очистить токен
+  label_redmine_tg_chat_clear_webhook_secret: Очистить секрет
+  label_redmine_tg_chat_webhook_url: URL вебхука
+  label_redmine_tg_chat_webhook_secret: Секретный токен вебхука
+  label_redmine_tg_chat_webhook_secret_auto: Генерируется при регистрации вебхука
+  label_redmine_tg_chat_bot_username: Имя пользователя бота
+  label_redmine_tg_chat_fallback_user: Резервный пользователь telegram_bot в Redmine
+  label_redmine_tg_chat_default_conversation: Режим разговора по умолчанию для новых тем
+  label_redmine_tg_chat_test_connection: Проверить подключение
+  label_redmine_tg_chat_set_webhook: Зарегистрировать вебхук и команды бота
+  label_redmine_tg_chat_delete_webhook: Удалить вебхук
+  label_redmine_tg_chat_ensure_bot_user: Создать или связать пользователя 'telegram_bot'
+  label_redmine_tg_chat_subscribed_projects: Подписанные проекты
+  label_redmine_tg_chat_chat_id: ID супергруппы Telegram
+  label_redmine_tg_chat_auto_create_topics: Автоматически создавать тему при создании задачи
+  label_redmine_tg_chat_replicate_journals: Копировать комментарии и вложения Redmine в Telegram
+  label_redmine_tg_chat_recent_topics: Недавние связанные темы задач
+  label_redmine_tg_chat_topic_thread_id: ID ветки темы
+  label_redmine_tg_chat_conversation_status: Состояние разговора
+  label_redmine_tg_chat_conversation_active: Активен
+  label_redmine_tg_chat_conversation_paused: Приостановлен
+
+  text_redmine_tg_chat_chat_id_info: "Используйте ID супергруппы, например -1001234567890. Включите темы форума, добавьте бота администратором и выдайте разрешение Управление темами."
+  text_telegram_username_info: "Имя пользователя Telegram без @. Используется для связи сообщений Telegram и команды /watch с пользователем Redmine."
+  field_telegram_username: Имя пользователя Telegram
+
+  notice_redmine_tg_chat_test_connection_success: "Подключение к Telegram успешно для @%{username}."
+  notice_redmine_tg_chat_webhook_set: Вебхук и команды Telegram-бота успешно зарегистрированы.
+  notice_redmine_tg_chat_webhook_deleted: Вебхук Telegram успешно удалён.
+  notice_redmine_tg_chat_bot_user_ready: "Резервный пользователь Telegram '%{login}' готов."
+  notice_redmine_tg_chat_project_settings_saved: Настройки Telegram-чата проекта сохранены.
+
+  error_redmine_tg_chat_test_connection: "Не удалось подключиться к Telegram: имя пользователя бота не получено."
+  error_redmine_tg_chat_test_connection_detail: "Не удалось подключиться к Telegram: %{message}"
+  error_redmine_tg_chat_webhook_set: "Не удалось зарегистрировать вебхук: %{message}"
+  error_redmine_tg_chat_webhook_deleted: "Не удалось удалить вебхук: %{message}"
+  error_redmine_tg_chat_bot_user_ready: "Не удалось создать или связать резервного пользователя бота: %{message}"
+  error_redmine_tg_chat_project_settings_saved: "Не удалось сохранить настройки Telegram-чата проекта: %{message}"

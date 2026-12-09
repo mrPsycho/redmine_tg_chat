@@ -1,0 +1,166 @@
+require_relative '../test_helper'
+
+class OutboundSyncTest < ActiveSupport::TestCase
+  FakeIssue = Struct.new(:id, :project, :attachments, keyword_init: true)
+  FakeProject = Struct.new(:id, keyword_init: true)
+  FakeTopic = Struct.new(:issue, :chat_id, :message_thread_id, keyword_init: true)
+  FakeSubscription = Struct.new(:chat_id, :enabled, :auto_create_topics, :replicate_journals, keyword_init: true) do
+    def enabled?
+      enabled
+    end
+
+    def auto_create_topics?
+      auto_create_topics
+    end
+
+    def replicate_journals?
+      replicate_journals
+    end
+  end
+
+  def setup
+    @project = FakeProject.new(id: 3)
+    @issue = FakeIssue.new(id: 42, project: @project, attachments: [])
+  end
+
+  def test_new_issue_creates_topic_first_message_and_initial_attachment
+    attachment = Struct.new(:id, :diskfile, :filename, :content_type, :filesize, :image?) do
+      def image?
+        false
+      end
+
+      def diskfile
+        '/tmp/spec.pdf'
+      end
+    end.new(99, '/tmp/spec.pdf', 'spec.pdf', 'application/pdf', 12, false)
+
+    @issue.attachments = [attachment]
+    subscription = FakeSubscription.new(chat_id: '-1001', enabled: true,
+                                        auto_create_topics: true, replicate_journals: true)
+
+    client = Minitest::Mock.new
+    client.expect :create_forum_topic, { 'message_thread_id' => 100 }, [chat_id: '-1001', name: 'x' * 128]
+    client.expect :send_message, { 'message_id' => 501 }, [chat_id: '-1001', text: 'x', message_thread_id: 100]
+    client.expect :send_document, { 'message_id' => 502 }, [chat_id: '-1001', file_path: '/tmp/spec.pdf', filename: 'spec.pdf', content_type: 'application/pdf', message_thread_id: 100]
+
+    Issue.stub(:find_by, @issue) do
+      ::TgChatProjectSubscription.stub(:for_project, subscription) do
+        ::TgChatIssueTopic.stub(:exists?, false) do
+          ::TgChatIssueTopic.stub(:create!, FakeTopic.new(issue: @issue, chat_id: '-1001', message_thread_id: 100)) do
+            ::TgChatSyncedMessage.stub(:create, true) do
+              @issue.define_singleton_method(:subject) { 'x' * 140 }
+              @issue.define_singleton_method(:id) { 42 }
+              @project.define_singleton_method(:module_enabled?) { |_name| true }
+              RedmineTgChat::Formatter.stub(:topic_title, 'x' * 128) do
+                RedmineTgChat::Formatter.stub(:issue_message, 'x') do
+                  RedmineTgChat::TelegramClient.stub(:new, client) do
+                    File.stub(:file?, true) do
+                      RedmineTgChat::OutboundSync.sync_new_issue(42)
+                    end
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+
+    client.verify
+  end
+
+  def test_journal_replicates_note_changes_and_attachment
+    detail = Struct.new(:property, :prop_key).new('attachment', '99')
+    journal = Struct.new(:issue, :private_notes?, :journalized_type, :id, :details, keyword_init: true).new(
+      issue: @issue,
+      private_notes?: false,
+      journalized_type: 'Issue',
+      id: 12,
+      details: [detail]
+    )
+    topic = FakeTopic.new(issue: @issue, chat_id: '-1001', message_thread_id: 100)
+    subscription = FakeSubscription.new(chat_id: '-1001', enabled: true,
+                                        auto_create_topics: true, replicate_journals: true)
+
+    attachment = Struct.new(:id, :diskfile, :filename, :content_type, :filesize) do
+      def image?
+        false
+      end
+    end.new(99, '/tmp/spec.pdf', 'spec.pdf', 'application/pdf', 12)
+
+    details_relation = Struct.new(:detail) do
+      def where(*)
+        self
+      end
+
+      def find_each
+        yield detail
+      end
+    end.new(detail)
+
+    journal.details = details_relation
+    client = Minitest::Mock.new
+    client.expect :send_message, { 'message_id' => 601 }, [chat_id: '-1001', text: 'journal', message_thread_id: 100]
+    client.expect :send_document, { 'message_id' => 602 }, [chat_id: '-1001', file_path: '/tmp/spec.pdf', filename: 'spec.pdf', content_type: 'application/pdf', message_thread_id: 100]
+
+    Journal.stub(:find_by, journal) do
+      ::TgChatProjectSubscription.stub(:for_project, subscription) do
+        ::TgChatIssueTopic.stub(:find_by, topic) do
+          ::TgChatSyncedMessage.stub(:exists?, false) do
+            ::TgChatSyncedMessage.stub(:create, true) do
+              ::Attachment.stub(:find_by, attachment) do
+                RedmineTgChat::Formatter.stub(:journal_message, 'journal') do
+                  RedmineTgChat::TelegramClient.stub(:new, client) do
+                    File.stub(:file?, true) do
+                      RedmineTgChat::OutboundSync.sync_journal(12)
+                    end
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+
+    client.verify
+  end
+
+  def test_private_notes_and_already_synced_journals_are_skipped
+    private_journal = Struct.new(:private_notes?, :journalized_type).new(true, 'Issue')
+    Journal.stub(:find_by, private_journal) do
+      assert_nil RedmineTgChat::OutboundSync.sync_journal(12)
+    end
+
+    journal = Struct.new(:issue, :private_notes?, :journalized_type, :id).new(
+      @issue, false, 'Issue', 13
+    )
+    topic = FakeTopic.new(issue: @issue, chat_id: '-1001', message_thread_id: 100)
+    subscription = FakeSubscription.new(chat_id: '-1001', enabled: true,
+                                        auto_create_topics: true, replicate_journals: true)
+
+    Journal.stub(:find_by, journal) do
+      ::TgChatProjectSubscription.stub(:for_project, subscription) do
+        ::TgChatIssueTopic.stub(:find_by, topic) do
+          ::TgChatSyncedMessage.stub(:exists?, true) do
+            assert_nil RedmineTgChat::OutboundSync.sync_journal(13)
+          end
+        end
+      end
+    end
+  end
+
+  def test_new_issue_sync_is_skipped_for_existing_topic
+    subscription = FakeSubscription.new(chat_id: '-1001', enabled: true,
+                                        auto_create_topics: true, replicate_journals: true)
+    @project.define_singleton_method(:module_enabled?) { |_name| true }
+
+    Issue.stub(:find_by, @issue) do
+      ::TgChatProjectSubscription.stub(:for_project, subscription) do
+        ::TgChatIssueTopic.stub(:exists?, true) do
+          assert_nil RedmineTgChat::OutboundSync.sync_new_issue(42)
+        end
+      end
+    end
+  end
+end

@@ -1,0 +1,43 @@
+en:
+  label_redmine_tg_chat: Telegram Chat
+  label_redmine_tg_chat_bot_token: Telegram Bot Token
+  label_redmine_tg_chat_configured_encrypted: Configured (encrypted)
+  label_redmine_tg_chat_not_configured: Not configured
+  label_redmine_tg_chat_clear_token: Clear token
+  label_redmine_tg_chat_clear_webhook_secret: Clear secret
+  label_redmine_tg_chat_webhook_url: Webhook URL
+  label_redmine_tg_chat_webhook_secret: Webhook Secret Token
+  label_redmine_tg_chat_webhook_secret_auto: Auto-generated on Set Webhook
+  label_redmine_tg_chat_bot_username: Bot Username
+  label_redmine_tg_chat_fallback_user: Fallback telegram_bot Redmine User
+  label_redmine_tg_chat_default_conversation: Default conversation mode for new topics
+  label_redmine_tg_chat_test_connection: Test Connection
+  label_redmine_tg_chat_set_webhook: Register Webhook & Bot Commands
+  label_redmine_tg_chat_delete_webhook: Delete Webhook
+  label_redmine_tg_chat_ensure_bot_user: Create / link 'telegram_bot' user
+  label_redmine_tg_chat_subscribed_projects: Subscribed projects
+  label_redmine_tg_chat_chat_id: Telegram Supergroup Chat ID
+  label_redmine_tg_chat_auto_create_topics: Auto-create topic when issue is created
+  label_redmine_tg_chat_replicate_journals: Replicate Redmine comments and attachments to Telegram
+  label_redmine_tg_chat_recent_topics: Recent linked issue topics
+  label_redmine_tg_chat_topic_thread_id: Topic thread ID
+  label_redmine_tg_chat_conversation_status: Conversation status
+  label_redmine_tg_chat_conversation_active: Active
+  label_redmine_tg_chat_conversation_paused: Paused
+
+  text_redmine_tg_chat_chat_id_info: "Use a Telegram supergroup ID such as -1001234567890. Enable Forum Topics, add the bot as an administrator, and grant Manage Topics permission."
+  text_telegram_username_info: "Telegram username without @. Used to link Telegram messages and /watch requests to this Redmine user."
+  field_telegram_username: Telegram username
+
+  notice_redmine_tg_chat_test_connection_success: "Telegram connection successful for @%{username}."
+  notice_redmine_tg_chat_webhook_set: Webhook and Telegram bot commands were registered successfully.
+  notice_redmine_tg_chat_webhook_deleted: Telegram webhook was deleted successfully.
+  notice_redmine_tg_chat_bot_user_ready: "The fallback Telegram user '%{login}' is ready."
+  notice_redmine_tg_chat_project_settings_saved: Telegram Chat project settings were saved.
+
+  error_redmine_tg_chat_test_connection: Telegram connection failed; no bot username was returned.
+  error_redmine_tg_chat_test_connection_detail: "Telegram connection failed: %{message}"
+  error_redmine_tg_chat_webhook_set: "Webhook registration failed: %{message}"
+  error_redmine_tg_chat_webhook_deleted: "Webhook deletion failed: %{message}"
+  error_redmine_tg_chat_bot_user_ready: "Could not create or link the fallback bot user: %{message}"
+  error_redmine_tg_chat_project_settings_saved: "Could not save Telegram Chat project settings: %{message}"

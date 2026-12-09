@@ -1,0 +1,60 @@
+<% subscription = TgChatProjectSubscription.for_project(@project) %>
+
+<%= form_tag project_tg_chat_settings_path(@project), method: :patch, class: 'tabular' do %>
+  <%= hidden_field_tag 'subscription[enabled]', '0' %>
+  <%= hidden_field_tag 'subscription[auto_create_topics]', '0' %>
+  <%= hidden_field_tag 'subscription[replicate_journals]', '0' %>
+
+  <div class="box">
+    <p>
+      <label for="subscription_enabled"><%= l(:label_enabled) %></label>
+      <%= check_box_tag 'subscription[enabled]', '1', subscription&.enabled? %>
+    </p>
+    <p>
+      <label for="subscription_chat_id"><%= l(:label_redmine_tg_chat_chat_id) %></label>
+      <%= text_field_tag 'subscription[chat_id]', subscription&.chat_id,
+                         placeholder: '-1001234567890', size: 30 %>
+      <em class="info"><%= l(:text_redmine_tg_chat_chat_id_info) %></em>
+    </p>
+    <p>
+      <label for="subscription_auto_create_topics"><%= l(:label_redmine_tg_chat_auto_create_topics) %></label>
+      <%= check_box_tag 'subscription[auto_create_topics]', '1',
+                        subscription ? subscription.auto_create_topics? : true %>
+    </p>
+    <p>
+      <label for="subscription_replicate_journals"><%= l(:label_redmine_tg_chat_replicate_journals) %></label>
+      <%= check_box_tag 'subscription[replicate_journals]', '1',
+                        subscription ? subscription.replicate_journals? : true %>
+    </p>
+  </div>
+
+  <%= submit_tag l(:button_save) %>
+<% end %>
+
+<h3><%= l(:label_redmine_tg_chat_recent_topics) %></h3>
+<div class="autoscroll">
+  <table class="list">
+    <thead>
+      <tr>
+        <th><%= l(:field_issue) %></th>
+        <th><%= l(:label_redmine_tg_chat_topic_thread_id) %></th>
+        <th><%= l(:label_redmine_tg_chat_conversation_status) %></th>
+      </tr>
+    </thead>
+    <tbody>
+      <% TgChatIssueTopic.where(project_id: @project.id).order(created_at: :desc).limit(20).includes(:issue).each do |topic| %>
+        <tr>
+          <td><%= topic.issue ? link_to("##{topic.issue.id}: #{topic.issue.subject}", issue_path(topic.issue)) : "##{topic.issue_id}" %></td>
+          <td><%= topic.message_thread_id %></td>
+          <td>
+            <% if topic.conversation_active? %>
+              <span class="badge badge-status-open"><%= l(:label_redmine_tg_chat_conversation_active) %></span>
+            <% else %>
+              <span class="badge"><%= l(:label_redmine_tg_chat_conversation_paused) %></span>
+            <% end %>
+          </td>
+        </tr>
+      <% end %>
+    </tbody>
+  </table>
+</div>

@@ -1,0 +1,111 @@
+require 'securerandom'
+
+module RedmineTgChat
+  module Configuration
+    module_function
+
+    def settings
+      Setting.plugin_redmine_tg_chat || {}
+    end
+
+    def setting(key)
+      value = settings[key.to_s]
+      value = settings[key.to_sym] if value.nil?
+      value
+    end
+
+    def bot_token
+      SecretStore.decrypt(setting(:bot_token_encrypted))
+    end
+
+    def bot_token_configured?
+      bot_token.present?
+    end
+
+    def webhook_secret
+      SecretStore.decrypt(setting(:webhook_secret_encrypted))
+    end
+
+    def ensure_webhook_secret!
+      secret = webhook_secret
+      return secret if secret.present?
+
+      secret = SecureRandom.hex(32)
+      persist_settings('webhook_secret_encrypted' => SecretStore.encrypt(secret))
+      secret
+    end
+
+    def save_secrets!(bot_token:, webhook_secret:)
+      updates = {}
+
+      if bot_token.present?
+        updates['bot_token_encrypted'] = SecretStore.encrypt(bot_token)
+      end
+
+      if webhook_secret.present?
+        updates['webhook_secret_encrypted'] = SecretStore.encrypt(webhook_secret)
+      end
+
+      persist_settings(updates) unless updates.empty?
+    end
+
+    def fallback_bot_user
+      fallback_id = setting(:fallback_user_id).to_s
+      fallback = User.find_by(id: fallback_id) if fallback_id.present?
+      fallback || User.find_by(login: 'telegram_bot') || User.anonymous
+    end
+
+    def ensure_fallback_bot_user!
+      user = User.find_by(login: 'telegram_bot')
+
+      if user
+        if user.status != User::STATUS_ACTIVE
+          user.status = User::STATUS_ACTIVE
+          user.save!
+        end
+      else
+        host_name = Setting.host_name.to_s.split(':').first
+        host_name = 'localhost' if host_name.blank?
+
+        user = User.new(
+          login: 'telegram_bot',
+          firstname: 'Telegram',
+          lastname: 'Bot',
+          mail: "telegram_bot@#{host_name}",
+          language: 'en',
+          status: User::STATUS_ACTIVE
+        )
+        password = SecureRandom.hex(32)
+        user.password = password
+        user.password_confirmation = password
+        user.save!
+      end
+
+      persist_settings('fallback_user_id' => user.id.to_s)
+      user
+    end
+
+    def default_conversation_active?
+      ActiveModel::Type::Boolean.new.cast(setting(:default_conversation_active))
+    end
+
+    def webhook_url
+      setting(:webhook_url).to_s
+    end
+
+    def effective_webhook_url
+      configured = webhook_url
+      return configured if configured.present?
+
+      protocol = Setting.protocol.to_s.presence || 'http'
+      host_name = Setting.host_name.to_s
+      "#{protocol}://#{host_name}/redmine_tg_chat/webhook"
+    end
+
+    def persist_settings(updates)
+      merged = settings.to_h.symbolize_keys.merge(updates.symbolize_keys)
+      Setting.plugin_redmine_tg_chat = merged
+    end
+    private_class_method :persist_settings
+  end
+end

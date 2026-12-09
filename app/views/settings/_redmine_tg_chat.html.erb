@@ -1,0 +1,113 @@
+<% bot_token_configured = RedmineTgChat::Configuration.bot_token_configured? %>
+<% webhook_secret_configured = RedmineTgChat::Configuration.webhook_secret.present? %>
+
+<div class="box tabular">
+  <p>
+    <label><%= l(:label_redmine_tg_chat_bot_token) %></label>
+    <%= password_field_tag 'settings[bot_token]', '', autocomplete: 'new-password' %>
+    <% if bot_token_configured %>
+      <span class="badge badge-status-on"><%= l(:label_redmine_tg_chat_configured_encrypted) %></span>
+      <label class="inline">
+        <%= check_box_tag 'settings[clear_bot_token]', '1', false %>
+        <%= l(:label_redmine_tg_chat_clear_token) %>
+      </label>
+    <% else %>
+      <span class="badge"><%= l(:label_redmine_tg_chat_not_configured) %></span>
+    <% end %>
+  </p>
+
+  <p>
+    <label><%= l(:label_redmine_tg_chat_webhook_url) %></label>
+    <%= text_field_tag 'settings[webhook_url]', settings['webhook_url'],
+                       placeholder: RedmineTgChat::Configuration.effective_webhook_url,
+                       size: 60 %>
+  </p>
+
+  <p>
+    <label><%= l(:label_redmine_tg_chat_webhook_secret) %></label>
+    <%= password_field_tag 'settings[webhook_secret]', '', autocomplete: 'new-password' %>
+    <% if webhook_secret_configured %>
+      <span class="badge badge-status-on"><%= l(:label_redmine_tg_chat_configured_encrypted) %></span>
+      <label class="inline">
+        <%= check_box_tag 'settings[clear_webhook_secret]', '1', false %>
+        <%= l(:label_redmine_tg_chat_clear_webhook_secret) %>
+      </label>
+    <% else %>
+      <span class="badge"><%= l(:label_redmine_tg_chat_webhook_secret_auto) %></span>
+    <% end %>
+  </p>
+
+  <p>
+    <label><%= l(:label_redmine_tg_chat_bot_username) %></label>
+    <%= text_field_tag 'settings[bot_username]', settings['bot_username'], size: 30 %>
+  </p>
+
+  <p>
+    <label><%= l(:label_redmine_tg_chat_fallback_user) %></label>
+    <%= select_tag 'settings[fallback_user_id]',
+                   options_from_collection_for_select(User.active.sorted, :id, :name,
+                                                      settings['fallback_user_id']),
+                   include_blank: true %>
+  </p>
+
+  <p>
+    <label><%= l(:label_redmine_tg_chat_default_conversation) %></label>
+    <%= hidden_field_tag 'settings[default_conversation_active]', '0' %>
+    <%= check_box_tag 'settings[default_conversation_active]', '1',
+                      ActiveModel::Type::Boolean.new.cast(settings['default_conversation_active']) %>
+  </p>
+</div>
+
+<div class="contextual">
+  <%= link_to l(:label_redmine_tg_chat_test_connection),
+              redmine_tg_chat_test_connection_path,
+              method: :post,
+              data: { turbo_method: :post },
+              class: 'icon icon-test' %>
+  <%= link_to l(:label_redmine_tg_chat_set_webhook),
+              redmine_tg_chat_set_webhook_path,
+              method: :post,
+              data: { turbo_method: :post },
+              class: 'icon icon-checked' %>
+  <%= link_to l(:label_redmine_tg_chat_delete_webhook),
+              redmine_tg_chat_delete_webhook_path,
+              method: :post,
+              data: { turbo_method: :post },
+              class: 'icon icon-del' %>
+  <%= link_to l(:label_redmine_tg_chat_ensure_bot_user),
+              redmine_tg_chat_ensure_bot_user_path,
+              method: :post,
+              data: { turbo_method: :post },
+              class: 'icon icon-user' %>
+</div>
+
+<h3><%= l(:label_redmine_tg_chat_subscribed_projects) %></h3>
+<div class="autoscroll">
+  <table class="list">
+    <thead>
+      <tr>
+        <th><%= l(:field_project) %></th>
+        <th><%= l(:label_redmine_tg_chat_chat_id) %></th>
+        <th><%= l(:label_enabled) %></th>
+        <th><%= l(:label_redmine_tg_chat_auto_create_topics) %></th>
+        <th><%= l(:label_redmine_tg_chat_replicate_journals) %></th>
+      </tr>
+    </thead>
+    <tbody>
+      <% TgChatProjectSubscription.includes(:project).order(updated_at: :desc).each do |subscription| %>
+        <tr>
+          <td>
+            <% if subscription.project %>
+              <%= link_to subscription.project.name,
+                          settings_project_path(subscription.project, tab: 'redmine_tg_chat') %>
+            <% end %>
+          </td>
+          <td><%= h(subscription.chat_id) %></td>
+          <td><%= checked_image subscription.enabled? %></td>
+          <td><%= checked_image subscription.auto_create_topics? %></td>
+          <td><%= checked_image subscription.replicate_journals? %></td>
+        </tr>
+      <% end %>
+    </tbody>
+  </table>
+</div>

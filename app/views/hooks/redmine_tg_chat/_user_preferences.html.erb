@@ -1,0 +1,9 @@
+<% user = local_assigns[:user] %>
+<% if user %>
+  <%= labelled_fields_for :pref, user.pref do |pref_fields| %>
+    <p>
+      <%= pref_fields.text_field :telegram_username, label: :field_telegram_username, placeholder: 'username' %>
+      <em class="info"><%= l(:text_telegram_username_info) %></em>
+    </p>
+  <% end %>
+<% end %>

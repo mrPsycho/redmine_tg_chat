@@ -1,0 +1,76 @@
+require 'cgi'
+
+module RedmineTgChat
+  module Formatter
+    module_function
+
+    def topic_title(issue)
+      issue.subject.to_s.strip.slice(0, 128).presence || "Issue ##{issue.id}"
+    end
+
+    def issue_url(issue)
+      protocol = Setting.protocol.to_s.presence || 'http'
+      host = Setting.host_name.to_s
+      "#{protocol}://#{host}/issues/#{issue.id}"
+    end
+
+    def issue_message(issue)
+      title = escape(issue.subject.to_s.strip)
+      author = escape(issue.author&.name)
+      project = escape(issue.project&.name)
+      tracker = escape(issue.tracker&.name)
+      status = escape(issue.status&.name)
+      priority = escape(issue.priority&.name)
+      assignee = escape(issue.assigned_to&.name)
+      link = escape(issue_url(issue))
+
+      lines = ["<b><a href=\"#{link}\">##{issue.id}: #{title}</a></b>"]
+      lines << "Author: #{author}" if author.present?
+      lines << "Project: #{project}" if project.present?
+      lines << "Tracker: #{tracker}" if tracker.present?
+      lines << "Status: #{status}" if status.present?
+      lines << "Priority: #{priority}" if priority.present?
+      lines << "Assignee: #{assignee}" if assignee.present?
+      lines << ''
+      lines << escape(issue.description.to_s.strip) if issue.description.present?
+      truncate_html(lines.join("\n"), 4096)
+    end
+
+    def journal_message(journal)
+      issue = journal.issue
+      author = escape(journal.user&.name || 'Unknown')
+      lines = ["<b>#{author}</b>"]
+
+      changes = journal.details.reject { |detail| detail.property == 'attachment' }.map do |detail|
+        old_value = detail.old_value.to_s
+        new_value = detail.value.to_s
+        property = escape(detail.prop_key.to_s.presence || detail.property.to_s)
+        if old_value.present? && new_value.present?
+          "#{property}: #{escape(old_value)} -> #{escape(new_value)}"
+        elsif new_value.present?
+          "#{property}: #{escape(new_value)}"
+        elsif old_value.present?
+          "#{property}: removed #{escape(old_value)}"
+        else
+          property
+        end
+      end
+      lines.concat(changes.map { |change| "Change: #{change}" })
+
+      note = journal.notes.to_s.strip
+      lines << escape(note) if note.present?
+      lines << ''
+      lines << "<a href=\"#{escape(issue_url(issue))}#note-#{journal.id}\">#note-#{journal.id}</a>"
+      truncate_html(lines.join("\n"), 4096)
+    end
+
+    def escape(value)
+      CGI.escapeHTML(value.to_s)
+    end
+
+    def truncate_html(text, limit)
+      text = text.to_s
+      text.length > limit ? "#{text.slice(0, [limit - 1, 0].max)}…" : text
+    end
+  end
+end
