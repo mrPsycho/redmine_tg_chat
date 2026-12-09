@@ -10,19 +10,29 @@ module RedmineTgChat
 
       def initialize(error_code, description)
         @error_code = error_code
-        @description = description
-        super("Telegram API #{error_code}: #{description}")
+        @description = RedmineTgChat::Socks5HTTP.redact_credentials(description.to_s)
+        begin
+          token = RedmineTgChat::Configuration.bot_token.to_s
+          @description = @description.gsub(token, '[REDACTED]') if token.present?
+        rescue StandardError
+        end
+        super("Telegram API #{error_code}: #{@description}")
       end
     end
 
-    def initialize(bot_token = RedmineTgChat::Configuration.bot_token)
-      @bot_token = bot_token.to_s
+    def initialize(token = nil, api_base_url: nil, proxy_url: nil)
+      @bot_token = (token.nil? ? RedmineTgChat::Configuration.bot_token : token).to_s
+      configured_base_url = api_base_url.nil? ? RedmineTgChat::Configuration.api_base_url : api_base_url
+      @api_base_url = configured_base_url.to_s.strip.sub(%r{/+\z}, '').presence || 'https://api.telegram.org'
+      @proxy_url = proxy_url.nil? ? RedmineTgChat::Configuration.proxy_url : proxy_url
     end
 
     def self.safe_error_message(error)
       token = RedmineTgChat::Configuration.bot_token.to_s
       message = error.message.to_s
-      token.present? ? message.gsub(token, '[REDACTED]') : message
+      message = message.gsub(token, '[REDACTED]') if token.present?
+      message = RedmineTgChat::Socks5HTTP.redact_credentials(message)
+      message
     end
 
     def get_me
@@ -57,15 +67,14 @@ module RedmineTgChat
     def download_file(file_path)
       raise ArgumentError, 'Telegram file path is missing' if file_path.blank?
 
-      uri = URI("https://api.telegram.org/file/bot#{@bot_token}/#{file_path.sub(%r{\A/+}, '')}")
-      http = Net::HTTP.new(uri.host, uri.port)
-      http.use_ssl = true
-      http.open_timeout = 10
-      http.read_timeout = 30
+      uri = URI("#{@api_base_url}/file/bot#{@bot_token}/#{file_path.sub(%r{\A/+}, '')}")
+      http = build_http(uri)
       response = http.get(uri.request_uri)
       raise ApiError.new(response.code.to_i, "file download failed") unless response.is_a?(Net::HTTPSuccess)
 
       response.body
+    rescue Net::OpenTimeout, Net::ReadTimeout, Errno::ECONNRESET, Errno::EPIPE, IOError, SocketError => e
+      raise ApiError.new(0, "HTTP file download failed: #{e.class.name}")
     end
 
     def set_webhook(url:, secret_token:, allowed_updates: ['message'])
@@ -91,7 +100,7 @@ module RedmineTgChat
     def api_request(method_name, params = {})
       raise ApiError.new(401, 'Bot token is not configured') if @bot_token.blank?
 
-      uri = URI("https://api.telegram.org/bot#{@bot_token}/#{method_name}")
+      uri = URI("#{@api_base_url}/bot#{@bot_token}/#{method_name}")
       request = Net::HTTP::Post.new(uri)
       request['Content-Type'] = 'application/json'
       request.body = JSON.generate(params)
@@ -102,7 +111,7 @@ module RedmineTgChat
     def multipart_request(method_name, field_name, file_path, filename, content_type, fields)
       raise ApiError.new(401, 'Bot token is not configured') if @bot_token.blank?
 
-      uri = URI("https://api.telegram.org/bot#{@bot_token}/#{method_name}")
+      uri = URI("#{@api_base_url}/bot#{@bot_token}/#{method_name}")
       boundary = "----RedmineTgChat#{SecureRandom.hex(16)}"
       request = Net::HTTP::Post.new(uri)
       request['Content-Type'] = "multipart/form-data; boundary=#{boundary}"
@@ -125,10 +134,7 @@ module RedmineTgChat
     end
 
     def perform_http(uri, request)
-      http = Net::HTTP.new(uri.host, uri.port)
-      http.use_ssl = true
-      http.open_timeout = 10
-      http.read_timeout = 30
+      http = build_http(uri)
       http.request(request)
     rescue Net::OpenTimeout, Net::ReadTimeout, Errno::ECONNRESET, Errno::EPIPE => e
       raise ApiError.new(0, "HTTP request failed: #{e.class.name}")
@@ -143,6 +149,10 @@ module RedmineTgChat
       payload['result']
     rescue JSON::ParserError
       raise ApiError.new(response.code.to_i, 'Invalid JSON response from Telegram')
+    end
+
+    def build_http(uri)
+      RedmineTgChat::Socks5HTTP.build_http(uri, proxy_url: @proxy_url)
     end
 
     def escape_filename(filename)

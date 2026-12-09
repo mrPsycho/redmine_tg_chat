@@ -31,6 +31,27 @@ module RedmineTgChat
       bot_token.present?
     end
 
+    def api_base_url
+      configured = setting(:api_base_url).to_s.strip
+      configured.present? ? configured.sub(%r{/+\z}, '') : 'https://api.telegram.org'
+    end
+
+    def proxy_url
+      RedmineTgChat::SecretStore.decrypt(setting(:proxy_url_encrypted))
+    end
+
+    def proxy_configured?
+      proxy_url.present?
+    end
+
+    def masked_proxy_url
+      return nil unless proxy_configured?
+
+      RedmineTgChat::Socks5HTTP.masked_proxy_url(proxy_url)
+    rescue ArgumentError
+      nil
+    end
+
     def webhook_secret
       SecretStore.decrypt(setting(:webhook_secret_encrypted))
     end

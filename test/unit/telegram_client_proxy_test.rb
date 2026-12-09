@@ -1,0 +1,102 @@
+require File.expand_path('../test_helper', __dir__)
+
+class TelegramClientProxyTest < ActiveSupport::TestCase
+  class MockSocket
+    attr_reader :written
+
+    def initialize(response)
+      @response = response.b
+      @written = ''.b
+    end
+
+    def write(data)
+      @written << data
+      data.bytesize
+    end
+
+    def read(length)
+      return ''.b if @response.empty? || length <= 0
+
+      @response.slice!(0, length)
+    end
+
+    def close
+    end
+  end
+
+  def test_proxy_url_parsing
+    http = RedmineTgChat::Socks5HTTP.parse_proxy('http://alice:p%40ss@example.test:8080')
+    assert_equal 'http', http.scheme
+    assert_equal 'alice', http.user
+    assert_equal 'p@ss', http.password
+    assert_equal 8080, http.port
+
+    assert_equal 'https', RedmineTgChat::Socks5HTTP.parse_proxy('https://example.test').scheme
+    assert_equal 443, RedmineTgChat::Socks5HTTP.parse_proxy('https://example.test').port
+    assert_equal 'socks5', RedmineTgChat::Socks5HTTP.parse_proxy('socks5://example.test').scheme
+    assert_equal 'socks5h', RedmineTgChat::Socks5HTTP.parse_proxy('socks5h://example.test').scheme
+    assert_nil RedmineTgChat::Socks5HTTP.parse_proxy('')
+    assert_raises(ArgumentError) { RedmineTgChat::Socks5HTTP.parse_proxy('ftp://example.test') }
+  end
+
+  def test_masked_proxy_url
+    masked = RedmineTgChat::Socks5HTTP.masked_proxy_url('socks5h://alice:p%40ss@proxy.example:1081')
+    assert_equal 'socks5h://***@proxy.example:1081', masked
+
+    RedmineTgChat::Configuration.stub(:proxy_url, 'https://alice:secret@proxy.example:8443') do
+      RedmineTgChat::Configuration.stub(:proxy_configured?, true) do
+        assert_equal 'https://***@proxy.example:8443', RedmineTgChat::Configuration.masked_proxy_url
+      end
+    end
+  end
+
+  def test_socks5_no_auth_ipv4_handshake
+    proxy = RedmineTgChat::Socks5HTTP.parse_proxy('socks5://proxy.example:1080')
+    socket = MockSocket.new("\x05\x00\x05\x00\x00\x01\xC0\x00\x02\x01\x23\x45".b)
+
+    RedmineTgChat::Socks5HTTP.socks_handshake(socket, proxy, '192.0.2.1', 443)
+
+    assert_equal "\x05\x01\x00\x05\x01\x00\x01\xC0\x00\x02\x01\x01\xBB".b,
+                 socket.written
+  end
+
+  def test_socks5_username_password_domain_handshake
+    proxy = RedmineTgChat::Socks5HTTP.parse_proxy('socks5://alice:p%40ss@proxy.example:1080')
+    socket = MockSocket.new("\x05\x02\x01\x00\x05\x00\x00\x03\x0Dproxy.example\x01\xBB".b)
+
+    RedmineTgChat::Socks5HTTP.socks_handshake(socket, proxy, 'example.org', 443)
+
+    assert_includes socket.written.b, "\x05\x02\x00\x02".b
+    assert_includes socket.written.b, "\x01\x05alice\x04p@ss".b
+    assert_includes socket.written.b, "\x05\x01\x00\x03\x0Bexample.org\x01\xBB".b
+  end
+
+  def test_socks5h_always_uses_domain_atyp
+    proxy = RedmineTgChat::Socks5HTTP.parse_proxy('socks5h://proxy.example:1080')
+    socket = MockSocket.new("\x05\x00\x05\x00\x00\x03\x0Dproxy.example\x01\xBB".b)
+
+    RedmineTgChat::Socks5HTTP.socks_handshake(socket, proxy, '8.8.8.8', 443)
+
+    assert_includes socket.written.b,
+                    "\x05\x01\x00\x03\x07\x38.8.8.8\x01\xBB".b
+  end
+
+  def test_credential_redaction
+    message = 'failed: http://alice:p%40ss@proxy.example:8080 and 123456:secret'
+    redacted = RedmineTgChat::Socks5HTTP.redact_credentials(message)
+    refute_includes redacted, 'alice'
+    refute_includes redacted, 'p%40ss'
+
+    error = RedmineTgChat::TelegramClient::ApiError.new(0, 'failed via socks5://alice:secret@proxy.example:1080')
+    refute_includes error.message, 'alice'
+    refute_includes error.message, 'secret@'
+  end
+
+  def test_http_proxy_http_builder
+    uri = URI.parse('http://api.example.test/send')
+    http = RedmineTgChat::Socks5HTTP.build_http(uri,
+                                               proxy_url: 'http://alice:p%40ss@proxy.example:3128')
+    assert_instance_of Net::HTTP, http
+    assert_equal 'proxy.example', http.instance_variable_get(:@proxy_address)
+  end
+end

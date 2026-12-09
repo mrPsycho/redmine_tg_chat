@@ -68,7 +68,22 @@ Open **Administration → Plugins → redmine_tg_chat → Configure**.
 - Use **Register Webhook & Bot Commands** to register the webhook and `/start_conversation`, `/stop_conversation`, `/status`, `/watch`, and `/help` command descriptions.
 - Use **Delete Webhook** to remove the Telegram webhook.
 
-The bot token and webhook secret are encrypted in the Redmine `settings` table with `ActiveSupport::MessageEncryptor` and a key derived from `Rails.application.secret_key_base`. They are never stored as plaintext by the plugin. The plugin does not store secrets in files or environment variables.
+The bot token, webhook secret, and proxy URL are encrypted in the Redmine `settings` table with `ActiveSupport::MessageEncryptor` and a key derived from `Rails.application.secret_key_base`. They are never stored as plaintext by the plugin. The plugin does not store secrets in files or environment variables.
+
+## Proxy & Custom API Endpoint
+
+Configure an optional Telegram API base URL in **Administration → Plugins → redmine_tg_chat → Configure**. Leave it blank to use `https://api.telegram.org`. The base URL is used for Bot API requests and file downloads.
+
+The proxy URL field supports:
+
+- `http://[user:pass@]host[:port]`
+- `https://[user:pass@]host[:port]` for a TLS-wrapped HTTP proxy with `CONNECT`
+- `socks5://[user:pass@]host[:port]` for local target-IP or domain resolution
+- `socks5h://[user:pass@]host[:port]` for SOCKS5 remote DNS resolution
+
+`socks5h://` always sends the Telegram API hostname to the proxy as a domain name, so the proxy performs DNS resolution. Use it when local DNS is poisoned or blocked. Proxy credentials are encrypted and the settings page displays only a masked `scheme://host:port` form.
+
+Telegram MTProxy is the MTProto protocol and is not an HTTP or SOCKS5 proxy. It cannot proxy the HTTPS Bot API directly; use one of the supported HTTP, HTTPS, SOCKS5, or SOCKS5h URLs above.
 
 When updating plugin settings, leave a secret password field blank to preserve the existing encrypted value. Use the clear checkbox to remove a configured secret.
 

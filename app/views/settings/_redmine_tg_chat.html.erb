@@ -17,6 +17,30 @@
   </p>
 
   <p>
+    <label><%= l(:label_redmine_tg_chat_api_base_url) %></label>
+    <%= text_field_tag 'settings[api_base_url]', settings['api_base_url'],
+                       placeholder: 'https://api.telegram.org', size: 60 %>
+  </p>
+
+  <% proxy_configured = RedmineTgChat::Configuration.proxy_configured? %>
+  <p>
+    <label><%= l(:label_redmine_tg_chat_proxy_url) %></label>
+    <%= password_field_tag 'settings[proxy_url]', '', autocomplete: 'new-password', size: 60 %>
+    <% if proxy_configured %>
+      <span class="badge badge-status-on"><%= l(:label_redmine_tg_chat_configured_encrypted) %></span>
+      <code><%= h(RedmineTgChat::Configuration.masked_proxy_url) %></code>
+      <label class="inline">
+        <%= check_box_tag 'settings[clear_proxy_url]', '1', false %>
+        <%= l(:label_redmine_tg_chat_clear_proxy) %>
+      </label>
+    <% else %>
+      <span class="badge"><%= l(:label_redmine_tg_chat_not_configured) %></span>
+    <% end %>
+    <br>
+    <span class="info"><%= l(:text_redmine_tg_chat_proxy_url_hint) %></span>
+  </p>
+
+  <p>
     <label><%= l(:label_redmine_tg_chat_webhook_url) %></label>
     <%= text_field_tag 'settings[webhook_url]', settings['webhook_url'],
                        placeholder: RedmineTgChat::Configuration.effective_webhook_url,

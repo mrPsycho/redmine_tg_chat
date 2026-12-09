@@ -5,6 +5,9 @@ ru:
   label_enabled: Включено
   label_redmine_tg_chat: Telegram-чат
   label_redmine_tg_chat_bot_token: Токен Telegram-бота
+  label_redmine_tg_chat_api_base_url: Базовый URL API Telegram
+  label_redmine_tg_chat_proxy_url: URL прокси
+  label_redmine_tg_chat_clear_proxy: Очистить прокси
   label_redmine_tg_chat_configured_encrypted: Настроен (зашифрован)
   label_redmine_tg_chat_not_configured: Не настроен
   label_redmine_tg_chat_clear_token: Очистить токен
@@ -30,6 +33,7 @@ ru:
   label_redmine_tg_chat_conversation_paused: Приостановлен
 
   text_redmine_tg_chat_chat_id_info: "Используйте ID супергруппы, например -1001234567890. Включите темы форума, добавьте бота администратором и выдайте разрешение Управление темами."
+  text_redmine_tg_chat_proxy_url_hint: "Поддерживаемые схемы: http://, https://, socks5://, socks5h://. Учётные данные шифруются и скрываются при отображении."
   text_telegram_username_info: "Имя пользователя Telegram без @. Используется для связи сообщений Telegram и команды /watch с пользователем Redmine."
   field_telegram_username: Имя пользователя Telegram
 

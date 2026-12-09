@@ -5,6 +5,9 @@ en:
   label_enabled: Enabled
   label_redmine_tg_chat: Telegram Chat
   label_redmine_tg_chat_bot_token: Telegram Bot Token
+  label_redmine_tg_chat_api_base_url: Telegram API Base URL
+  label_redmine_tg_chat_proxy_url: Proxy URL
+  label_redmine_tg_chat_clear_proxy: Clear proxy
   label_redmine_tg_chat_configured_encrypted: Configured (encrypted)
   label_redmine_tg_chat_not_configured: Not configured
   label_redmine_tg_chat_clear_token: Clear token
@@ -30,6 +33,7 @@ en:
   label_redmine_tg_chat_conversation_paused: Paused
 
   text_redmine_tg_chat_chat_id_info: "Use a Telegram supergroup ID such as -1001234567890. Enable Forum Topics, add the bot as an administrator, and grant Manage Topics permission."
+  text_redmine_tg_chat_proxy_url_hint: "Supported schemes: http://, https://, socks5://, socks5h://. Credentials are encrypted and redacted when displayed."
   text_telegram_username_info: "Telegram username without @. Used to link Telegram messages and /watch requests to this Redmine user."
   field_telegram_username: Telegram username
 

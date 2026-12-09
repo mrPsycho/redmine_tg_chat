@@ -2,6 +2,7 @@ require 'json'
 
 require_relative 'redmine_tg_chat/configuration'
 require_relative 'redmine_tg_chat/secret_store'
+require_relative 'redmine_tg_chat/socks5_http'
 require_relative 'redmine_tg_chat/sync_context'
 require_relative 'redmine_tg_chat/telegram_client'
 require_relative 'redmine_tg_chat/formatter'

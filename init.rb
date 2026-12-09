@@ -12,6 +12,8 @@ Redmine::Plugin.register :redmine_tg_chat do
     'bot_username' => '',
     'fallback_user_id' => '',
     'webhook_url' => '',
+    'api_base_url' => '',
+    'proxy_url_encrypted' => '',
     'default_conversation_active' => '0'
   }, partial: 'settings/redmine_tg_chat'
 
