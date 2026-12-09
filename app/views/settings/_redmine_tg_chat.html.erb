@@ -82,6 +82,69 @@
   </p>
 </div>
 
+<h3><%= l(:label_redmine_tg_chat_smart_proxy_rotation) %></h3>
+<div class="box tabular">
+  <p>
+    <label><%= l(:label_redmine_tg_chat_proxy_rotation_enabled) %></label>
+    <%= hidden_field_tag 'settings[proxy_rotation_enabled]', '0' %>
+    <%= check_box_tag 'settings[proxy_rotation_enabled]', '1',
+                      RedmineTgChat::Configuration.proxy_rotation_enabled? %>
+  </p>
+  <p>
+    <label><%= l(:label_redmine_tg_chat_proxy_list_urls) %></label>
+    <%= text_area_tag 'settings[proxy_list_urls]',
+                      settings['proxy_list_urls'], rows: 4, cols: 70 %>
+  </p>
+  <p>
+    <label><%= l(:label_redmine_tg_chat_proxy_probe_timeout) %></label>
+    <%= number_field_tag 'settings[proxy_probe_timeout]',
+                         settings['proxy_probe_timeout'], min: 2, max: 30 %>
+  </p>
+  <p>
+    <label><%= l(:label_redmine_tg_chat_proxy_max_candidates) %></label>
+    <%= number_field_tag 'settings[proxy_max_candidates_per_scan]',
+                         settings['proxy_max_candidates_per_scan'], min: 5, max: 200 %>
+  </p>
+
+  <% if TgChatProxyEntry.table_exists? %>
+    <% stats = TgChatProxyEntry.stats %>
+    <% active_entry = TgChatProxyEntry.active_entry %>
+    <p>
+      <label><%= l(:label_redmine_tg_chat_active_proxy) %></label>
+      <% if active_entry %>
+        <code><%= h(RedmineTgChat::Socks5HTTP.masked_proxy_url(active_entry.proxy_url)) %></code>
+        <% if active_entry.last_succeeded_at %>
+          <span class="info">
+            <%= l(:label_redmine_tg_chat_last_succeeded) %>: <%= format_time(active_entry.last_succeeded_at) %>
+          </span>
+        <% end %>
+      <% else %>
+        <span class="badge"><%= l(:label_redmine_tg_chat_no_active_proxy) %></span>
+      <% end %>
+    </p>
+    <p>
+      <label><%= l(:label_redmine_tg_chat_proxy_pool) %></label>
+      <%= l(:text_redmine_tg_chat_proxy_pool_counts,
+            total: stats[:total], unchecked: stats[:unchecked], failed: stats[:failed], active: stats[:active]) %>
+    </p>
+  <% else %>
+    <p><span class="warning"><%= l(:text_redmine_tg_chat_proxy_migration_required) %></span></p>
+  <% end %>
+
+  <p>
+    <%= link_to l(:label_redmine_tg_chat_refresh_proxies),
+                redmine_tg_chat_refresh_proxies_path,
+                method: :post,
+                data: { turbo_method: :post },
+                class: 'icon icon-reload' %>
+    <%= link_to l(:label_redmine_tg_chat_find_working_proxy),
+                redmine_tg_chat_rotate_proxy_path,
+                method: :post,
+                data: { turbo_method: :post },
+                class: 'icon icon-test' %>
+  </p>
+</div>
+
 <div class="contextual">
   <%= link_to l(:label_redmine_tg_chat_test_connection),
               redmine_tg_chat_test_connection_path,

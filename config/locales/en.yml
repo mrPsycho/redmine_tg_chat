@@ -31,9 +31,22 @@ en:
   label_redmine_tg_chat_conversation_status: Conversation status
   label_redmine_tg_chat_conversation_active: Active
   label_redmine_tg_chat_conversation_paused: Paused
+  label_redmine_tg_chat_smart_proxy_rotation: Smart Proxy Rotation
+  label_redmine_tg_chat_proxy_rotation_enabled: Enable smart proxy rotation
+  label_redmine_tg_chat_proxy_list_urls: Proxy list URLs (one per line)
+  label_redmine_tg_chat_proxy_probe_timeout: Probe timeout (seconds)
+  label_redmine_tg_chat_proxy_max_candidates: Max proxies per scan
+  label_redmine_tg_chat_active_proxy: Active sticky proxy
+  label_redmine_tg_chat_last_succeeded: Last succeeded
+  label_redmine_tg_chat_no_active_proxy: No active proxy
+  label_redmine_tg_chat_proxy_pool: Proxy pool
+  label_redmine_tg_chat_refresh_proxies: Refresh proxy lists
+  label_redmine_tg_chat_find_working_proxy: Find working proxy
 
   text_redmine_tg_chat_chat_id_info: "Use a Telegram supergroup ID such as -1001234567890. Enable Forum Topics, add the bot as an administrator, and grant Manage Topics permission."
   text_redmine_tg_chat_proxy_url_hint: "Supported schemes: http://, https://, socks5://, socks5h://. Credentials are encrypted and redacted when displayed."
+  text_redmine_tg_chat_proxy_migration_required: Run database migrations to enable the smart proxy pool.
+  text_redmine_tg_chat_proxy_pool_counts: "Total: %{total} / Active: %{active} / Unchecked: %{unchecked} / Failed: %{failed}"
   text_telegram_username_info: "Telegram username without @. Used to link Telegram messages and /watch requests to this Redmine user."
   field_telegram_username: Telegram username
 
@@ -42,6 +55,8 @@ en:
   notice_redmine_tg_chat_webhook_deleted: Telegram webhook was deleted successfully.
   notice_redmine_tg_chat_bot_user_ready: "The fallback Telegram user '%{login}' is ready."
   notice_redmine_tg_chat_project_settings_saved: Telegram Chat project settings were saved.
+  notice_redmine_tg_chat_proxies_refreshed: "Proxy lists refreshed: %{added} added, %{total} in pool."
+  notice_redmine_tg_chat_proxy_pinned: "Working proxy pinned: %{proxy}"
 
   error_redmine_tg_chat_test_connection: Telegram connection failed; no bot username was returned.
   error_redmine_tg_chat_test_connection_detail: "Telegram connection failed: %{message}"
@@ -49,3 +64,5 @@ en:
   error_redmine_tg_chat_webhook_deleted: "Webhook deletion failed: %{message}"
   error_redmine_tg_chat_bot_user_ready: "Could not create or link the fallback bot user: %{message}"
   error_redmine_tg_chat_project_settings_saved: "Could not save Telegram Chat project settings: %{message}"
+  error_redmine_tg_chat_proxy_not_found: No working proxy was found in this scan.
+  error_redmine_tg_chat_proxy_not_found_detail: "Could not find a working proxy: %{message}"

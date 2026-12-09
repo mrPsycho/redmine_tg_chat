@@ -7,6 +7,8 @@ require 'uri'
 
 module RedmineTgChat
   module Socks5HTTP
+    class ProxyError < StandardError; end
+
     Proxy = Struct.new(:scheme, :host, :port, :user, :password, keyword_init: true)
 
     module_function

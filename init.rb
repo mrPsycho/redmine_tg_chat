@@ -14,6 +14,10 @@ Redmine::Plugin.register :redmine_tg_chat do
     'webhook_url' => '',
     'api_base_url' => '',
     'proxy_url_encrypted' => '',
+    'proxy_rotation_enabled' => '0',
+    'proxy_list_urls' => "https://raw.githubusercontent.com/iplocate/free-proxy-list/main/protocols/socks5.txt\nhttps://raw.githubusercontent.com/iplocate/free-proxy-list/main/all-proxies.txt",
+    'proxy_probe_timeout' => '4',
+    'proxy_max_candidates_per_scan' => '40',
     'default_conversation_active' => '0'
   }, partial: 'settings/redmine_tg_chat'
 

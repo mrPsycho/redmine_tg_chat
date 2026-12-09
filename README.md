@@ -85,6 +85,29 @@ The proxy URL field supports:
 
 Telegram MTProxy is the MTProto protocol and is not an HTTP or SOCKS5 proxy. It cannot proxy the HTTPS Bot API directly; use one of the supported HTTP, HTTPS, SOCKS5, or SOCKS5h URLs above.
 
+## Smart Proxy Rotation
+
+Smart proxy rotation keeps one working proxy pinned as the sticky active proxy. When Bot API requests succeed, the plugin continues using that proxy. On transport failures such as timeouts, connection resets, proxy failures, or transport-level Telegram errors, it probes the pool in batches of up to 8 proxies and promotes the fastest successful candidate.
+
+Telegram JSON API errors such as `400`, `401`, `403`, `404`, and `429` do not trigger proxy rotation because they prove that the request reached Telegram. Only transport/proxy failures invalidate the sticky proxy.
+
+The default proxy list URLs are sourced from [`iplocate/free-proxy-list`](https://github.com/iplocate/free-proxy-list):
+
+```text
+https://raw.githubusercontent.com/iplocate/free-proxy-list/main/protocols/socks5.txt
+https://raw.githubusercontent.com/iplocate/free-proxy-list/main/all-proxies.txt
+```
+
+Bare `host:port` entries are converted according to the list filename: SOCKS5 lists become `socks5h://`, HTTP lists become `http://`, and HTTPS lists become `https://`. Public `socks5://` entries are upgraded to `socks5h://` so Telegram hostnames are resolved through the proxy rather than locally.
+
+In **Administration → Plugins → redmine_tg_chat → Configure**, enable smart proxy rotation and adjust the proxy list URLs, probe timeout, and maximum candidates per scan. **Refresh proxy lists** imports and reconciles the pool. **Find working proxy** force-tests candidates and pins the winning proxy. Pool status shows the active masked proxy, last success time, and total/active/unchecked/failed counts.
+
+After installing or upgrading this plugin, run the normal Redmine plugin migration to create `tg_chat_proxy_entries`:
+
+```bash
+bundle exec rake redmine:plugins:migrate NAME=redmine_tg_chat RAILS_ENV=production
+```
+
 When updating plugin settings, leave a secret password field blank to preserve the existing encrypted value. Use the clear checkbox to remove a configured secret.
 
 Keep local Redmine connection credentials in `.redmine`; it is intentionally ignored by Git. After a plugin update or a production reload, restart Puma and verify the **Project Settings → Telegram Chat** tab. The plugin applies its patches directly at load time and again through Rails' reload hook.

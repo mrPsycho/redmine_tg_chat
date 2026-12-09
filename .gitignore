@@ -16,3 +16,4 @@
 .env
 .env.*
 .redmine
+check_proxies.sh

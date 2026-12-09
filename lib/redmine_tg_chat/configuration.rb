@@ -44,6 +44,22 @@ module RedmineTgChat
       proxy_url.present?
     end
 
+    def proxy_rotation_enabled?
+      ActiveModel::Type::Boolean.new.cast(setting(:proxy_rotation_enabled))
+    end
+
+    def proxy_list_urls
+      setting(:proxy_list_urls).to_s.lines.map(&:strip).reject(&:blank?).uniq
+    end
+
+    def proxy_probe_timeout
+      clamped_integer(setting(:proxy_probe_timeout), 2, 30, 4)
+    end
+
+    def proxy_max_candidates_per_scan
+      clamped_integer(setting(:proxy_max_candidates_per_scan), 5, 200, 40)
+    end
+
     def masked_proxy_url
       return nil unless proxy_configured?
 
@@ -131,6 +147,14 @@ module RedmineTgChat
       host_name = Setting.host_name.to_s
       "#{protocol}://#{host_name}/redmine_tg_chat/webhook"
     end
+
+    def clamped_integer(value, minimum, maximum, default)
+      integer = Integer(value.to_s, exception: false)
+      integer ? [[integer, minimum].max, maximum].min : default
+    rescue ArgumentError
+      default
+    end
+    private_class_method :clamped_integer
 
     def persist_settings(updates)
       normalized_updates = updates.each_with_object({}) do |(key, value), normalized|

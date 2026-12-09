@@ -5,6 +5,8 @@ require 'uri'
 
 module RedmineTgChat
   class TelegramClient
+    PROXY_URL_NOT_PROVIDED = Object.new.freeze
+
     class ApiError < StandardError
       attr_reader :error_code, :description
 
@@ -20,11 +22,13 @@ module RedmineTgChat
       end
     end
 
-    def initialize(token = nil, api_base_url: nil, proxy_url: nil)
+    def initialize(token = nil, api_base_url: nil, proxy_url: PROXY_URL_NOT_PROVIDED)
       @bot_token = (token.nil? ? RedmineTgChat::Configuration.bot_token : token).to_s
       configured_base_url = api_base_url.nil? ? RedmineTgChat::Configuration.api_base_url : api_base_url
       @api_base_url = configured_base_url.to_s.strip.sub(%r{/+\z}, '').presence || 'https://api.telegram.org'
-      @proxy_url = proxy_url.nil? ? RedmineTgChat::Configuration.proxy_url : proxy_url
+      @proxy_url_explicit = proxy_url.equal?(PROXY_URL_NOT_PROVIDED) == false
+      @proxy_url = @proxy_url_explicit ? proxy_url : RedmineTgChat::Configuration.proxy_url
+      @use_proxy_rotation = !@proxy_url_explicit && RedmineTgChat::Configuration.proxy_rotation_enabled?
     end
 
     def self.safe_error_message(error)
@@ -68,12 +72,18 @@ module RedmineTgChat
       raise ArgumentError, 'Telegram file path is missing' if file_path.blank?
 
       uri = URI("#{@api_base_url}/file/bot#{@bot_token}/#{file_path.sub(%r{\A/+}, '')}")
-      http = build_http(uri)
-      response = http.get(uri.request_uri)
-      raise ApiError.new(response.code.to_i, "file download failed") unless response.is_a?(Net::HTTPSuccess)
+      execute_http(uri) do |active_uri|
+        http = build_http(active_uri)
+        response = http.get(active_uri.request_uri)
+        raise ApiError.new(response.code.to_i, 'file download failed') unless response.is_a?(Net::HTTPSuccess)
 
-      response.body
-    rescue Net::OpenTimeout, Net::ReadTimeout, Errno::ECONNRESET, Errno::EPIPE, IOError, SocketError => e
+        response.body
+      end
+    rescue Net::OpenTimeout, Net::ReadTimeout, Errno::ECONNREFUSED, Errno::ECONNRESET,
+           Errno::EHOSTUNREACH, Errno::ENETUNREACH, Errno::ETIMEDOUT, Errno::EPIPE,
+           IOError, EOFError, SocketError, OpenSSL::SSL::SSLError,
+           Net::HTTPClientException, Net::HTTPFatalError, Net::HTTPBadResponse,
+           RedmineTgChat::Socks5HTTP::ProxyError => e
       raise ApiError.new(0, "HTTP file download failed: #{e.class.name}")
     end
 
@@ -134,10 +144,31 @@ module RedmineTgChat
     end
 
     def perform_http(uri, request)
-      http = build_http(uri)
-      http.request(request)
-    rescue Net::OpenTimeout, Net::ReadTimeout, Errno::ECONNRESET, Errno::EPIPE => e
+      execute_http(uri) do |active_uri|
+        http = build_http(active_uri)
+        http.request(request)
+      end
+    rescue Net::OpenTimeout, Net::ReadTimeout, Errno::ECONNREFUSED, Errno::ECONNRESET,
+           Errno::EHOSTUNREACH, Errno::ENETUNREACH, Errno::ETIMEDOUT, Errno::EPIPE,
+           IOError, EOFError, SocketError, OpenSSL::SSL::SSLError,
+           Net::HTTPClientException, Net::HTTPFatalError, Net::HTTPBadResponse,
+           RedmineTgChat::Socks5HTTP::ProxyError => e
       raise ApiError.new(0, "HTTP request failed: #{e.class.name}")
+    end
+
+    def execute_http(uri)
+      if @use_proxy_rotation
+        RedmineTgChat::ProxyRotator.new(api_base_url: @api_base_url, bot_token: @bot_token)
+                                   .execute_with_rotation do |active_proxy|
+          old_proxy_url = @proxy_url
+          @proxy_url = active_proxy
+          yield uri
+        ensure
+          @proxy_url = old_proxy_url
+        end
+      else
+        yield uri
+      end
     end
 
     def parse_response(response)

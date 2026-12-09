@@ -14,6 +14,12 @@ post 'redmine_tg_chat/admin/delete_webhook',
 post 'redmine_tg_chat/admin/ensure_bot_user',
      to: 'tg_chat_admin#ensure_bot_user',
      as: :redmine_tg_chat_ensure_bot_user
+post 'redmine_tg_chat/admin/refresh_proxies',
+     to: 'tg_chat_admin#refresh_proxies',
+     as: :redmine_tg_chat_refresh_proxies
+post 'redmine_tg_chat/admin/rotate_proxy',
+     to: 'tg_chat_admin#rotate_proxy',
+     as: :redmine_tg_chat_rotate_proxy
 
 patch 'projects/:project_id/tg_chat_settings',
       to: 'tg_chat_project_settings#update',

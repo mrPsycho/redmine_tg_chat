@@ -51,6 +51,28 @@ class TgChatAdminController < ApplicationController
     redirect_to plugin_settings_path(:redmine_tg_chat)
   end
 
+  def refresh_proxies
+    result = RedmineTgChat::ProxyRotator.new.refresh_lists!
+    flash[:notice] = l(:notice_redmine_tg_chat_proxies_refreshed,
+                       added: result[:added], total: result[:total])
+    redirect_to plugin_settings_path(:redmine_tg_chat)
+  end
+
+  def rotate_proxy
+    winner = RedmineTgChat::ProxyRotator.new.find_working_proxy!(force_rotate: true)
+    if winner
+      masked = RedmineTgChat::Socks5HTTP.masked_proxy_url(winner.proxy_url)
+      flash[:notice] = l(:notice_redmine_tg_chat_proxy_pinned, proxy: masked)
+    else
+      flash[:error] = l(:error_redmine_tg_chat_proxy_not_found)
+    end
+    redirect_to plugin_settings_path(:redmine_tg_chat)
+  rescue StandardError => e
+    flash[:error] = l(:error_redmine_tg_chat_proxy_not_found_detail,
+                      message: RedmineTgChat::TelegramClient.safe_error_message(e))
+    redirect_to plugin_settings_path(:redmine_tg_chat)
+  end
+
   def ensure_bot_user
     user = RedmineTgChat::Configuration.ensure_fallback_bot_user!
     flash[:notice] = l(:notice_redmine_tg_chat_bot_user_ready, login: user.login)

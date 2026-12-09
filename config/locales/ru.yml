@@ -31,9 +31,22 @@ ru:
   label_redmine_tg_chat_conversation_status: Состояние разговора
   label_redmine_tg_chat_conversation_active: Активен
   label_redmine_tg_chat_conversation_paused: Приостановлен
+  label_redmine_tg_chat_smart_proxy_rotation: Умное ротация прокси
+  label_redmine_tg_chat_proxy_rotation_enabled: Включить умную ротацию прокси
+  label_redmine_tg_chat_proxy_list_urls: URL списков прокси (по одному на строку)
+  label_redmine_tg_chat_proxy_probe_timeout: Тайм-аут проверки (секунды)
+  label_redmine_tg_chat_proxy_max_candidates: Максимум прокси за проверку
+  label_redmine_tg_chat_active_proxy: Активный закрепленный прокси
+  label_redmine_tg_chat_last_succeeded: Последняя успешная проверка
+  label_redmine_tg_chat_no_active_proxy: Активный прокси отсутствует
+  label_redmine_tg_chat_proxy_pool: Пул прокси
+  label_redmine_tg_chat_refresh_proxies: Обновить списки прокси
+  label_redmine_tg_chat_find_working_proxy: Найти рабочий прокси
 
   text_redmine_tg_chat_chat_id_info: "Используйте ID супергруппы, например -1001234567890. Включите темы форума, добавьте бота администратором и выдайте разрешение Управление темами."
   text_redmine_tg_chat_proxy_url_hint: "Поддерживаемые схемы: http://, https://, socks5://, socks5h://. Учётные данные шифруются и скрываются при отображении."
+  text_redmine_tg_chat_proxy_migration_required: Выполните миграции базы данных для включения пула прокси.
+  text_redmine_tg_chat_proxy_pool_counts: "Всего: %{total} / Активные: %{active} / Не проверены: %{unchecked} / Ошибки: %{failed}"
   text_telegram_username_info: "Имя пользователя Telegram без @. Используется для связи сообщений Telegram и команды /watch с пользователем Redmine."
   field_telegram_username: Имя пользователя Telegram
 
@@ -42,6 +55,8 @@ ru:
   notice_redmine_tg_chat_webhook_deleted: Вебхук Telegram успешно удалён.
   notice_redmine_tg_chat_bot_user_ready: "Резервный пользователь Telegram '%{login}' готов."
   notice_redmine_tg_chat_project_settings_saved: Настройки Telegram-чата проекта сохранены.
+  notice_redmine_tg_chat_proxies_refreshed: "Списки прокси обновлены: добавлено %{added}, всего в пуле %{total}."
+  notice_redmine_tg_chat_proxy_pinned: "Закреплен рабочий прокси: %{proxy}"
 
   error_redmine_tg_chat_test_connection: "Не удалось подключиться к Telegram: имя пользователя бота не получено."
   error_redmine_tg_chat_test_connection_detail: "Не удалось подключиться к Telegram: %{message}"
@@ -49,3 +64,5 @@ ru:
   error_redmine_tg_chat_webhook_deleted: "Не удалось удалить вебхук: %{message}"
   error_redmine_tg_chat_bot_user_ready: "Не удалось создать или связать резервного пользователя бота: %{message}"
   error_redmine_tg_chat_project_settings_saved: "Не удалось сохранить настройки Telegram-чата проекта: %{message}"
+  error_redmine_tg_chat_proxy_not_found: В этой проверке рабочий прокси не найден.
+  error_redmine_tg_chat_proxy_not_found_detail: "Не удалось найти рабочий прокси: %{message}"
