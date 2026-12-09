@@ -63,6 +63,12 @@ module RedmineTgChat
     end
 
     class HttpsProxyHTTP < Net::HTTP
+      def self.new(host, port, proxy)
+        http = allocate
+        http.send(:initialize, host, port, proxy)
+        http
+      end
+
       def initialize(host, port, proxy)
         super(host, port)
         @tg_chat_proxy = proxy
@@ -153,6 +159,12 @@ module RedmineTgChat
     end
 
     class Socks5ProxyHTTP < Net::HTTP
+      def self.new(host, port, proxy)
+        http = allocate
+        http.send(:initialize, host, port, proxy)
+        http
+      end
+
       def initialize(host, port, proxy)
         super(host, port)
         @tg_chat_proxy = proxy
