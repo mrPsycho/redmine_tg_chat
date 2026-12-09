@@ -2,6 +2,8 @@ require 'securerandom'
 
 module RedmineTgChat
   module Configuration
+    DEFAULT_PROXY_LIST_URLS = "https://raw.githubusercontent.com/iplocate/free-proxy-list/main/protocols/socks5.txt\nhttps://raw.githubusercontent.com/iplocate/free-proxy-list/main/all-proxies.txt".freeze
+
     module_function
 
     def settings
@@ -49,7 +51,9 @@ module RedmineTgChat
     end
 
     def proxy_list_urls
-      setting(:proxy_list_urls).to_s.lines.map(&:strip).reject(&:blank?).uniq
+      configured = setting(:proxy_list_urls).to_s
+      source = configured.present? ? configured : DEFAULT_PROXY_LIST_URLS
+      source.lines.map(&:strip).reject(&:blank?).uniq
     end
 
     def proxy_probe_timeout

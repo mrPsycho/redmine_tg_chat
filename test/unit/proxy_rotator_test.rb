@@ -5,6 +5,15 @@ class ProxyRotatorTest < ActiveSupport::TestCase
     TgChatProxyEntry.delete_all if TgChatProxyEntry.table_exists?
   end
 
+  def test_proxy_list_urls_fall_back_to_defaults
+    RedmineTgChat::Configuration.stub(:setting, nil) do
+      assert_equal [
+        'https://raw.githubusercontent.com/iplocate/free-proxy-list/main/protocols/socks5.txt',
+        'https://raw.githubusercontent.com/iplocate/free-proxy-list/main/all-proxies.txt'
+      ], RedmineTgChat::Configuration.proxy_list_urls
+    end
+  end
+
   def test_all_proxies_scheme_parsing
     rotator = RedmineTgChat::ProxyRotator.new
     parsed = rotator.parse_proxy_list(<<~TXT, 'https://example.test/all-proxies.txt')
