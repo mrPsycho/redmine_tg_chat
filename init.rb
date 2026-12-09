@@ -24,6 +24,10 @@ Redmine::Plugin.register :redmine_tg_chat do
   end
 end
 
+Rails.autoloaders.main.inflector.inflect(
+  'socks5_http' => 'Socks5HTTP'
+)
+
 require_relative 'lib/redmine_tg_chat.rb'
 
 RedmineTgChat.apply_patches!
