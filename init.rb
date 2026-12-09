@@ -24,24 +24,8 @@ end
 
 require_relative 'lib/redmine_tg_chat.rb'
 
-prepare = if defined?(ActiveSupport::Reloader)
-            ActiveSupport::Reloader.method(:to_prepare)
-          else
-            Rails.configuration.method(:to_prepare)
-          end
+RedmineTgChat.apply_patches!
 
-prepare.call do
-  issue_patch = RedmineTgChat::Patches::IssuePatch
-  journal_patch = RedmineTgChat::Patches::JournalPatch
-  preference_patch = RedmineTgChat::Patches::UserPreferencePatch
-  helper_patch = RedmineTgChat::Patches::ProjectsHelperPatch
-  setting_patch = RedmineTgChat::Patches::SettingPatch
-
-  Issue.include(issue_patch) unless Issue.included_modules.include?(issue_patch)
-  Journal.include(journal_patch) unless Journal.included_modules.include?(journal_patch)
-  UserPreference.include(preference_patch) unless UserPreference.included_modules.include?(preference_patch)
-  ProjectsHelper.include(helper_patch) unless ProjectsHelper.included_modules.include?(helper_patch)
-  Setting.include(setting_patch) unless Setting.included_modules.include?(setting_patch)
-
-  RedmineTgChat::Hooks::ViewHooks
+Rails.configuration.to_prepare do
+  RedmineTgChat.apply_patches!
 end

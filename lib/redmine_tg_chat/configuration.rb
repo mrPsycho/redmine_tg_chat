@@ -5,13 +5,22 @@ module RedmineTgChat
     module_function
 
     def settings
-      Setting.plugin_redmine_tg_chat || {}
+      raw_settings = Setting.plugin_redmine_tg_chat || {}
+      hash = if raw_settings.respond_to?(:to_unsafe_h)
+               raw_settings.to_unsafe_h
+             elsif raw_settings.respond_to?(:to_h)
+               raw_settings.to_h
+             else
+               {}
+             end
+
+      hash.each_with_object({}) do |(key, value), normalized|
+        normalized[key.to_s] = value
+      end
     end
 
     def setting(key)
-      value = settings[key.to_s]
-      value = settings[key.to_sym] if value.nil?
-      value
+      settings[key.to_s]
     end
 
     def bot_token
@@ -103,8 +112,10 @@ module RedmineTgChat
     end
 
     def persist_settings(updates)
-      merged = settings.to_h.symbolize_keys.merge(updates.symbolize_keys)
-      Setting.plugin_redmine_tg_chat = merged
+      normalized_updates = updates.each_with_object({}) do |(key, value), normalized|
+        normalized[key.to_s] = value
+      end
+      Setting.plugin_redmine_tg_chat = settings.merge(normalized_updates)
     end
     private_class_method :persist_settings
   end

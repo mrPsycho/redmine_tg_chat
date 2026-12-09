@@ -1,4 +1,8 @@
 ru:
+  button_save: Сохранить
+  field_issue: Задача
+  field_project: Проект
+  label_enabled: Включено
   label_redmine_tg_chat: Telegram-чат
   label_redmine_tg_chat_bot_token: Токен Telegram-бота
   label_redmine_tg_chat_configured_encrypted: Настроен (зашифрован)

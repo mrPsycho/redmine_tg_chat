@@ -72,6 +72,8 @@ The bot token and webhook secret are encrypted in the Redmine `settings` table w
 
 When updating plugin settings, leave a secret password field blank to preserve the existing encrypted value. Use the clear checkbox to remove a configured secret.
 
+Keep local Redmine connection credentials in `.redmine`; it is intentionally ignored by Git. After a plugin update or a production reload, restart Puma and verify the **Project Settings → Telegram Chat** tab. The plugin applies its patches directly at load time and again through Rails' reload hook.
+
 ## Project subscription setup
 
 1. Open a Redmine project and enable the **Redmine TG Chat** project module.

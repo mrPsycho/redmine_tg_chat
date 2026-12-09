@@ -1,4 +1,8 @@
 en:
+  button_save: Save
+  field_issue: Issue
+  field_project: Project
+  label_enabled: Enabled
   label_redmine_tg_chat: Telegram Chat
   label_redmine_tg_chat_bot_token: Telegram Bot Token
   label_redmine_tg_chat_configured_encrypted: Configured (encrypted)

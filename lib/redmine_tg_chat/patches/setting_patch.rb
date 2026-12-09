@@ -10,11 +10,10 @@ module RedmineTgChat
       private
 
       def tg_chat_encrypt_plugin_secrets
-        return unless name == 'plugin_redmine_tg_chat' && value.is_a?(Hash)
+        return unless name == 'plugin_redmine_tg_chat'
 
-        settings = value.deep_dup
-        existing = self.class.find_by(name: 'plugin_redmine_tg_chat')&.value
-        existing = existing.is_a?(Hash) ? existing : {}
+        settings = normalize_settings(value)
+        existing = normalize_settings(self.class.find_by(name: 'plugin_redmine_tg_chat')&.value)
 
         encrypt_setting_secret(settings, existing, 'bot_token', 'bot_token_encrypted', 'clear_bot_token')
         encrypt_setting_secret(settings, existing, 'webhook_secret', 'webhook_secret_encrypted', 'clear_webhook_secret')
@@ -28,21 +27,33 @@ module RedmineTgChat
       end
 
       def encrypt_setting_secret(settings, existing, plaintext_key, encrypted_key, clear_key)
-        plaintext = setting_value(settings, plaintext_key).presence
-        clear = setting_value(settings, clear_key).to_s == '1'
+        plaintext = settings[plaintext_key].presence
+        clear = settings[clear_key].to_s == '1'
 
         if clear
           settings[encrypted_key] = ''
         elsif plaintext
           settings[encrypted_key] = RedmineTgChat::SecretStore.encrypt(plaintext)
-        elsif setting_value(settings, encrypted_key).blank?
-          previous = setting_value(existing, encrypted_key)
-          settings[encrypted_key] = previous if previous.present?
+        else
+          previous = existing[encrypted_key]
+          settings[encrypted_key] = previous.present? ? previous : ''
         end
       end
 
-      def setting_value(hash, key)
-        hash[key.to_s] || hash[key.to_sym]
+      def normalize_settings(raw_settings)
+        return {} if raw_settings.blank?
+
+        hash = if raw_settings.respond_to?(:to_unsafe_h)
+                 raw_settings.to_unsafe_h
+               elsif raw_settings.respond_to?(:to_h)
+                 raw_settings.to_h
+               else
+                 {}
+               end
+
+        hash.each_with_object({}) do |(key, value), normalized|
+          normalized[key.to_s] = value
+        end
       end
     end
   end
