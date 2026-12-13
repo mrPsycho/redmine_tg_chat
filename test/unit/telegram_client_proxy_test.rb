@@ -71,6 +71,22 @@ class TelegramClientProxyTest < ActiveSupport::TestCase
     end
   end
 
+  def test_tableless_round_robin_is_p1_p2_p3_p1
+    mutex = RedmineTgChat::ProxyRotator.instance_variable_get(:@mutex)
+    mutex.synchronize do
+      RedmineTgChat::ProxyRotator.instance_variable_set(:@working_pool, [])
+      RedmineTgChat::ProxyRotator.instance_variable_set(:@last_used_proxy_url, nil)
+      RedmineTgChat::ProxyRotator.instance_variable_set(:@cursor, 0)
+    end
+    proxies = ['socks5h://1.2.3.4:1080', 'http://2.3.4.5:8080', 'https://3.4.5.6:8443']
+    proxies.each { |proxy| RedmineTgChat::ProxyRotator.record_working_proxy(proxy) }
+
+    sequence = 4.times.map do
+      RedmineTgChat::ProxyRotator.next_tableless_proxy
+    end
+    assert_equal [proxies[0], proxies[1], proxies[2], proxies[0]], sequence
+  end
+
   def test_socks5_no_auth_ipv4_handshake
     proxy = RedmineTgChat::Socks5HTTP.parse_proxy('socks5://proxy.example:1080')
     socket = MockSocket.new("\x05\x00\x05\x00\x00\x01\xC0\x00\x02\x01\x23\x45".b)

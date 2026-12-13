@@ -273,13 +273,33 @@ class ProxyRotatorTest < ActiveSupport::TestCase
     rotator = RedmineTgChat::ProxyRotator.new
     first = TgChatProxyEntry.create!(proxy_url: 'socks5h://1.2.3.4:1080', status: 'active', position: 1)
     second = TgChatProxyEntry.create!(proxy_url: 'http://2.3.4.5:8080', status: 'active', position: 2)
+    third = TgChatProxyEntry.create!(proxy_url: 'https://3.4.5.6:8443', status: 'active', position: 3)
 
-    yielded = []
-    3.times do
-      yielded << rotator.checkout_next_working_proxy!
+    yielded = 4.times.map { rotator.checkout_next_working_proxy! }
+    assert_equal [first.proxy_url, second.proxy_url, third.proxy_url, first.proxy_url], yielded
+  end
+
+  def test_single_active_proxy_discovers_next_unchecked_proxy
+    rotator = RedmineTgChat::ProxyRotator.new
+    first = TgChatProxyEntry.create!(proxy_url: 'socks5h://1.2.3.4:1080', status: 'active', position: 1)
+    second = TgChatProxyEntry.create!(proxy_url: 'http://2.3.4.5:8080', status: 'unchecked', position: 2)
+
+    assert_equal first.proxy_url, rotator.checkout_next_working_proxy!
+    rotator.stub(:find_working_proxy!, ->(*) {
+      second.update_columns(status: 'active', last_succeeded_at: Time.current, updated_at: Time.current)
+      second
+    }) do
+      assert_equal second.proxy_url, rotator.checkout_next_working_proxy!(exclude: [first.proxy_url])
     end
-    assert_includes yielded, first.proxy_url
-    assert_includes yielded, second.proxy_url
-    assert_equal 2, yielded.uniq.length
+  end
+
+  def test_manual_static_proxy_remains_available_when_rotation_disabled
+    RedmineTgChat::Configuration.stub(:proxy_rotation_enabled?, false) do
+      RedmineTgChat::Configuration.stub(:setting, lambda { |key|
+        key == :proxy_url ? 'http://127.0.0.1:8080' : nil
+      }) do
+        assert_equal 'http://127.0.0.1:8080', RedmineTgChat::Configuration.proxy_url
+      end
+    end
   end
 end

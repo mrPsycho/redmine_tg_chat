@@ -25,11 +25,21 @@ module RedmineTgChat
       def next_tableless_proxy(exclude: [])
         @mutex.synchronize do
           candidates = @working_pool.reject { |url| Array(exclude).include?(url) }
-          candidates = @working_pool if candidates.empty? && @working_pool.any?
           return nil if candidates.empty?
-          index = @cursor % candidates.length
-          @cursor += 1
-          @last_used_proxy_url = candidates[index]
+
+          if @last_used_proxy_url
+            last_index = @working_pool.index(@last_used_proxy_url)
+            if last_index
+              candidates.each_with_index do |url, _|
+                pool_index = (@working_pool.index(url) || 0)
+                next unless pool_index > last_index
+                @last_used_proxy_url = url
+                return url
+              end
+            end
+          end
+
+          @last_used_proxy_url = candidates.first
         end
       end
 
@@ -212,14 +222,28 @@ module RedmineTgChat
 
     def checkout_next_working_proxy!(exclude: [])
       if TgChatProxyEntry.table_exists?
-        candidates = TgChatProxyEntry.active_entries.order(position: :asc, id: :asc).to_a
-        candidates = candidates.reject { |entry| Array(exclude).include?(entry.proxy_url) }
-        candidates = candidates.reject { |entry| entry.proxy_url == self.class.last_used_proxy_url } if candidates.length > 1
+        attempted = Array(exclude).map(&:to_s)
+        candidates = TgChatProxyEntry.active_entries
+                                     .order(updated_at: :asc, position: :asc, id: :asc)
+                                     .to_a
+                                     .reject { |entry| attempted.include?(entry.proxy_url) }
+
         candidate = candidates.first
         unless candidate
-          winner = find_working_proxy!(force_rotate: false)
-          candidate = winner.respond_to?(:proxy_url) ? winner : TgChatProxyEntry.find_by(proxy_url: winner)
-          candidate = nil unless candidate
+          remaining = TgChatProxyEntry.unchecked_entries.exists? ||
+                      TgChatProxyEntry.failed_entries.exists?
+          if remaining
+            winner = find_working_proxy!(force_rotate: false)
+            candidate = winner.respond_to?(:proxy_url) ? winner : TgChatProxyEntry.find_by(proxy_url: winner)
+            candidate = nil if candidate && attempted.include?(candidate.proxy_url)
+          end
+          unless candidate
+            fallback = TgChatProxyEntry.active_entries
+                                       .order(updated_at: :asc, position: :asc, id: :asc)
+                                       .to_a
+                                       .reject { |entry| attempted.include?(entry.proxy_url) }
+            candidate = fallback.first
+          end
         end
         if candidate
           proxy_url = candidate.respond_to?(:proxy_url) ? candidate.proxy_url : candidate.to_s
