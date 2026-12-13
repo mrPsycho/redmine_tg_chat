@@ -1,0 +1,9 @@
+FROM docker.io/library/ruby:3.4-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential libsqlite3-dev git ca-certificates && \
+    rm -rf /var/lib/apt/lists/*
+
+ENV GEM_HOME=/gemcache GEM_PATH=/gemcache:/usr/local/bundle
+
+WORKDIR /workspace

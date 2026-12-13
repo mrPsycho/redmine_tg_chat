@@ -61,7 +61,9 @@ class InboundHandlerTest < ActiveSupport::TestCase
                        conversation_active: false)
   end
 
-  def message(text = nil, extra = {})
+  def message(text = nil, extra = nil, **kwargs)
+    extra = extra.is_a?(Hash) ? extra : {}
+    extra = extra.merge(kwargs) unless kwargs.empty?
     { 'chat' => { 'id' => '-1001' }, 'message_thread_id' => 100,
       'message_id' => 900, 'from' => { 'id' => 5, 'username' => 'alice', 'first_name' => 'Alice' }
     }.merge(extra).merge(text ? { 'text' => text } : {})

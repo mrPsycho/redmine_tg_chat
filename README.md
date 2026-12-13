@@ -31,7 +31,7 @@ The Telegram integration uses Ruby's built-in `Net::HTTP` client instead of `Sta
 
 1. Install the plugin under the Redmine `plugins` directory as `plugins/redmine_tg_chat`.
 2. Restart Redmine or reload plugins as required by the deployment.
-3. Run database migrations:
+3. From the Redmine root directory (for example, `~/redmine`, not `~/redmine/plugins/redmine_tg_chat`) run database migrations:
 
 ```bash
 bundle exec rake redmine:plugins:migrate NAME=redmine_tg_chat RAILS_ENV=production
@@ -102,7 +102,7 @@ Bare `host:port` entries are converted according to the list filename: SOCKS5 li
 
 In **Administration → Plugins → redmine_tg_chat → Configure**, enable smart proxy rotation and adjust the proxy list URLs, probe timeout, and maximum candidates per scan. **Refresh proxy lists** imports and reconciles the pool. **Find working proxy** starts an asynchronous background scan: the page shows the processed proxy addresses live, their success/failure status, error reason, and probe duration. The winning proxy is automatically saved and displayed as the read-only active working proxy. Pool status shows the active masked proxy, last success time, and total/active/unchecked/failed counts. There is no manual Proxy URL field.
 
-After installing or upgrading this plugin, run the normal Redmine plugin migration to create `tg_chat_proxy_entries` and `tg_chat_proxy_scans`:
+After installing or upgrading this plugin, change to the Redmine root directory (not the plugin directory) and run the normal Redmine plugin migration to create `tg_chat_proxy_entries` and `tg_chat_proxy_scans`:
 
 ```bash
 bundle exec rake redmine:plugins:migrate NAME=redmine_tg_chat RAILS_ENV=production

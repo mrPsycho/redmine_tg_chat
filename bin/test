@@ -1,0 +1,53 @@
+#!/bin/sh
+set -eu
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$ROOT"
+
+if [ "$#" -gt 0 ]; then
+  TEST_FILES="$*"
+else
+  TEST_FILES=$(find test/unit -maxdepth 1 -name '*_test.rb' -type f | sort)
+fi
+
+native_ready=false
+if command -v ruby >/dev/null 2>&1; then
+  if ruby -e 'require "active_support"; require "active_record"; require "sqlite3"; require "active_job"; require "minitest/autorun"' >/dev/null 2>&1; then
+    native_ready=true
+  fi
+fi
+
+if [ "$native_ready" = true ]; then
+  exec ruby -Itest -Ilib -e '
+    ARGV.each { |file| require File.expand_path(file) }
+  ' $TEST_FILES
+fi
+
+CONTAINER=
+if command -v docker >/dev/null 2>&1; then
+  CONTAINER=docker
+elif command -v podman >/dev/null 2>&1; then
+  CONTAINER=podman
+else
+  echo "Ruby gems are unavailable and neither Docker nor Podman is installed." >&2
+  exit 127
+fi
+
+if ! $CONTAINER image inspect redmine_tg_chat-test:ruby3.4 >/dev/null 2>&1; then
+  $CONTAINER build -t redmine_tg_chat-test:ruby3.4 -f test/Dockerfile.test .
+fi
+
+VOLUME=redmine_tg_chat-ruby-gems
+if [ "$CONTAINER" = docker ]; then
+  docker volume inspect "$VOLUME" >/dev/null 2>&1 || docker volume create "$VOLUME" >/dev/null
+else
+  podman volume exists "$VOLUME" >/dev/null 2>&1 || podman volume create "$VOLUME" >/dev/null
+fi
+
+exec $CONTAINER run --rm \
+  -e GEM_HOME=/gemcache -e GEM_PATH=/gemcache:/usr/local/bundle \
+  -v "$VOLUME:/gemcache" \
+  -v "$ROOT:/workspace:Z" \
+  -w /workspace \
+  redmine_tg_chat-test:ruby3.4 \
+  sh test/docker_test.sh $TEST_FILES
