@@ -8,6 +8,40 @@ module RedmineTgChat
   class ProxyRotator
     Candidate = Struct.new(:proxy_url)
 
+    @mutex = Mutex.new
+    @last_used_proxy_url = nil
+    @working_pool = []
+    @cursor = 0
+
+    class << self
+      attr_reader :working_pool
+
+      def record_working_proxy(proxy_url)
+        @mutex.synchronize do
+          @working_pool = (@working_pool + [proxy_url]).uniq
+        end
+      end
+
+      def next_tableless_proxy(exclude: [])
+        @mutex.synchronize do
+          candidates = @working_pool.reject { |url| Array(exclude).include?(url) }
+          candidates = @working_pool if candidates.empty? && @working_pool.any?
+          return nil if candidates.empty?
+          index = @cursor % candidates.length
+          @cursor += 1
+          @last_used_proxy_url = candidates[index]
+        end
+      end
+
+      def mark_tableless_failed(proxy_url)
+        @mutex.synchronize { @working_pool.delete(proxy_url) }
+      end
+
+      def last_used_proxy_url
+        @mutex.synchronize { @last_used_proxy_url }
+      end
+    end
+
     def initialize(api_base_url: nil, bot_token: nil, proxy_list_urls: nil,
                    proxy_probe_timeout: nil, proxy_max_candidates: nil)
       @api_base_url = (api_base_url || RedmineTgChat::Configuration.api_base_url).to_s.sub(%r{/+\z}, '')
@@ -154,38 +188,79 @@ module RedmineTgChat
 
     def execute_with_rotation
       raise ArgumentError, 'A proxy rotation block is required' unless block_given?
+      attempted = []
 
-      active = TgChatProxyEntry.table_exists? ? TgChatProxyEntry.active_entry : nil
-      if active
+      loop do
+        proxy_url = checkout_next_working_proxy!(exclude: attempted)
+        raise TelegramClient::ApiError.new(0, 'No working proxy found in rotation pool') unless proxy_url
+
+        attempted << proxy_url
         begin
-          result = yield active.proxy_url
-          now = Time.current
-          active.update_columns(last_checked_at: now, last_succeeded_at: now, last_error: nil)
+          result = yield proxy_url
+          mark_proxy_succeeded(proxy_url)
           return result
         rescue StandardError => e
-          if proxy_transport_error?(e)
-            mark_failed(active, e)
-          else
-            now = Time.current
-            active.update_columns(last_checked_at: now, last_succeeded_at: now, last_error: nil)
+          unless proxy_transport_error?(e)
             raise
           end
-        end
-      end
-
-      winner = find_working_proxy!
-      raise TelegramClient::ApiError.new(0, 'No working proxy found in rotation pool') unless winner
-
-      begin
-        result = yield winner.proxy_url
-        winner.update_columns(last_checked_at: Time.current, last_succeeded_at: Time.current, last_error: nil)
-        result
-      rescue StandardError => e
-        if proxy_transport_error?(e)
-          mark_failed(winner, e)
+          mark_proxy_failed(proxy_url, e)
+          next if attempted.length < 5
           raise TelegramClient::ApiError.new(0, "Proxy transport failed: #{safe_error_text(e)}")
         end
-        raise
+      end
+    end
+
+    def checkout_next_working_proxy!(exclude: [])
+      if TgChatProxyEntry.table_exists?
+        candidates = TgChatProxyEntry.active_entries.order(position: :asc, id: :asc).to_a
+        candidates = candidates.reject { |entry| Array(exclude).include?(entry.proxy_url) }
+        candidates = candidates.reject { |entry| entry.proxy_url == self.class.last_used_proxy_url } if candidates.length > 1
+        candidate = candidates.first
+        unless candidate
+          winner = find_working_proxy!(force_rotate: false)
+          candidate = winner.respond_to?(:proxy_url) ? winner : TgChatProxyEntry.find_by(proxy_url: winner)
+          candidate = nil unless candidate
+        end
+        if candidate
+          proxy_url = candidate.respond_to?(:proxy_url) ? candidate.proxy_url : candidate.to_s
+          record_last_used(proxy_url)
+          candidate.update_columns(last_checked_at: Time.current, updated_at: Time.current) if candidate.respond_to?(:update_columns)
+          return proxy_url
+        end
+        nil
+      else
+        proxy_url = self.class.next_tableless_proxy(exclude: exclude)
+        return proxy_url if proxy_url
+
+        winner = find_working_proxy_without_tables!(nil)
+        proxy_url = winner.respond_to?(:proxy_url) ? winner.proxy_url : winner.to_s
+        proxy_url.present? ? proxy_url : nil
+      end
+    end
+
+    def record_last_used(proxy_url)
+      self.class.instance_variable_get(:@mutex).synchronize do
+        self.class.instance_variable_set(:@last_used_proxy_url, proxy_url)
+      end
+    end
+
+    def mark_proxy_succeeded(proxy_url)
+      if TgChatProxyEntry.table_exists?
+        entry = TgChatProxyEntry.find_by(proxy_url: proxy_url)
+        entry&.update_columns(status: 'active', last_checked_at: Time.current,
+                              last_succeeded_at: Time.current, last_error: nil,
+                              failure_count: 0, updated_at: Time.current)
+      else
+        self.class.record_working_proxy(proxy_url)
+      end
+    end
+
+    def mark_proxy_failed(proxy_url, error)
+      if TgChatProxyEntry.table_exists?
+        entry = TgChatProxyEntry.find_by(proxy_url: proxy_url)
+        mark_failed(entry, error) if entry
+      else
+        self.class.mark_tableless_failed(proxy_url)
       end
     end
 
@@ -218,6 +293,7 @@ module RedmineTgChat
       end
 
       scanned = 0
+      first_winner = nil
       while scanned < proxy_max_candidates
         candidates = TgChatProxyEntry.unchecked_entries.ordered_candidates.limit(8).to_a
         if candidates.empty?
@@ -252,13 +328,21 @@ module RedmineTgChat
 
         if fastest
           winner = fastest.first
-          TgChatProxyEntry.active_entries.where.not(id: winner.id).update_all(status: 'unchecked', updated_at: Time.current)
-          winner.update_columns(status: 'active', last_checked_at: Time.current,
-                                last_succeeded_at: Time.current, failure_count: winner.failure_count,
-                                last_error: nil, updated_at: Time.current)
-          return winner
+          first_winner ||= winner
+          candidates.zip(results).each do |entry, result|
+            next unless result[:success]
+            entry.update_columns(status: 'active', last_checked_at: Time.current,
+                                 last_succeeded_at: Time.current, failure_count: 0,
+                                 last_error: nil, updated_at: Time.current)
+            record_last_used(entry.proxy_url)
+          end
+          if TgChatProxyEntry.active_entries.count >= 3
+            return winner
+          end
         end
       end
+
+      return first_winner if first_winner
 
       source_note = @proxy_list_fetch_errors.any? ?
         "(#{@proxy_list_fetch_errors.length} list source#{@proxy_list_fetch_errors.length == 1 ? '' : 's'} failed)" :
@@ -284,6 +368,7 @@ module RedmineTgChat
 
       entries = candidates.map { |url| Candidate.new(url) }
       scanned = 0
+      working = []
 
       while scanned < candidates.length
         batch = entries.slice(scanned, 8) || []
@@ -303,10 +388,22 @@ module RedmineTgChat
 
         winner = batch.zip(results).find { |_entry, result| result[:success] }
         if winner
-          proxy_url = winner.first.proxy_url
-          persist_fallback_proxy!(proxy_url)
-          return proxy_url
+          batch.zip(results).each do |entry, result|
+            next unless result[:success]
+            self.class.record_working_proxy(entry.proxy_url)
+            working << entry.proxy_url unless working.include?(entry.proxy_url)
+            persist_fallback_proxy!(entry.proxy_url) if working.length == 1
+          end
+          break if working.length >= 3
         end
+      end
+
+      if working.any?
+        proxy_url = self.class.next_tableless_proxy
+        proxy_url || working.first
+        record_last_used(proxy_url || working.first)
+        persist_fallback_proxy!(proxy_url || working.first)
+        return proxy_url || working.first
       end
 
       source_note = @proxy_list_fetch_errors.any? ?

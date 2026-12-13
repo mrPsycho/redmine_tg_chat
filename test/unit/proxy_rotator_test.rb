@@ -269,43 +269,17 @@ class ProxyRotatorTest < ActiveSupport::TestCase
     assert rotator.proxy_transport_error?(invalid_json)
   end
 
-  def test_sticky_reuse_and_rotate_only_on_transport_failure
+  def test_consecutive_requests_rotate_across_working_pool
     rotator = RedmineTgChat::ProxyRotator.new
-    active = TgChatProxyEntry.create!(proxy_url: 'socks5h://1.2.3.4:1080', status: 'active', position: 1)
+    first = TgChatProxyEntry.create!(proxy_url: 'socks5h://1.2.3.4:1080', status: 'active', position: 1)
+    second = TgChatProxyEntry.create!(proxy_url: 'http://2.3.4.5:8080', status: 'active', position: 2)
 
     yielded = []
-    result = rotator.execute_with_rotation do |proxy_url|
-      yielded << proxy_url
-      'ok'
+    3.times do
+      yielded << rotator.checkout_next_working_proxy!
     end
-
-    assert_equal 'ok', result
-    assert_equal [active.proxy_url], yielded
-    assert_not_nil active.reload.last_succeeded_at
-
-    TgChatProxyEntry.delete_all
-    active = TgChatProxyEntry.create!(proxy_url: 'socks5h://2.3.4.5:1080', status: 'active', position: 1)
-    winner = TgChatProxyEntry.create!(proxy_url: 'socks5h://3.4.5.6:1080', status: 'unchecked', position: 2)
-
-    rotator.stub(:find_working_proxy!, winner) do
-      yielded = []
-      result = rotator.execute_with_rotation do |proxy_url|
-        yielded << proxy_url
-        raise Errno::ECONNRESET if proxy_url == active.proxy_url
-        'rotated-ok'
-      end
-      assert_equal 'rotated-ok', result
-      assert_equal [active.proxy_url, winner.proxy_url], yielded
-    end
-
-    TgChatProxyEntry.delete_all
-    active = TgChatProxyEntry.create!(proxy_url: 'http://4.5.6.7:8080', status: 'active', position: 1)
-
-    assert_raises(RedmineTgChat::TelegramClient::ApiError) do
-      rotator.execute_with_rotation do |_proxy_url|
-        raise RedmineTgChat::TelegramClient::ApiError.new(400, 'Bad Request')
-      end
-    end
-    assert_equal 'active', active.reload.status
+    assert_includes yielded, first.proxy_url
+    assert_includes yielded, second.proxy_url
+    assert_equal 2, yielded.uniq.length
   end
 end

@@ -119,8 +119,8 @@
   </p>
 
   <div id="tg-chat-proxy-scan-panel" class="box"
-       data-scan-status-url="<%= h(redmine_tg_chat_proxy_scan_status_path(format: :json)) %>"
-       data-start-url="<%= h(redmine_tg_chat_rotate_proxy_path(format: :json)) %>"
+       data-scan-status-url="<%= h(redmine_tg_chat_proxy_scan_status_path) %>"
+       data-start-url="<%= h(redmine_tg_chat_rotate_proxy_path) %>"
        data-scanning="<%= h(l(:text_redmine_tg_chat_proxy_scan_scanning)) %>"
        data-found="<%= h(l(:text_redmine_tg_chat_proxy_scan_found)) %>"
        data-failed="<%= h(l(:text_redmine_tg_chat_proxy_scan_failed)) %>"
@@ -182,8 +182,14 @@
 
       function poll(scanId) {
         window.clearTimeout(pollingTimer);
-        var url = panel.dataset.scanStatusUrl + (scanId ? '&scan_id=' + encodeURIComponent(scanId) : '');
-        fetch(url, { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
+        var url = panel.dataset.scanStatusUrl + (scanId ? '?scan_id=' + encodeURIComponent(scanId) : '');
+        fetch(url, {
+          credentials: 'same-origin',
+          headers: {
+            'X-Requested-With': 'XMLHttpRequest',
+            'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]')?.content || ''
+          }
+        })
           .then(parseResponse)
           .then(function (payload) {
             updatePayload(payload);
@@ -200,24 +206,23 @@
       }
 
       function parseResponse(response) {
-        var contentType = response.headers.get('Content-Type') || '';
-        if (contentType.indexOf('application/json') === -1) {
+        return response.text().then(function (text) {
+          if (!text || !text.trim()) {
+            throw new Error('HTTP ' + response.status + (response.statusText ? ' ' + response.statusText : '') + ' empty response');
+          }
+          var data;
+          try {
+            data = JSON.parse(text);
+          } catch (error) {
+            throw new Error('HTTP ' + response.status + ' unexpected response');
+          }
           if (!response.ok) {
-            throw new Error('Request failed (' + response.status + ')');
+            throw new Error((data && data.error) || 'HTTP ' + response.status);
           }
-          return response.text().then(function () { return {}; });
-        }
-        return response.json().then(function (payload) {
-          if (!response.ok) {
-            throw new Error(payload.error || payload.error_message || ('Request failed (' + response.status + ')'));
+          if (data.error && !data.scan) {
+            throw new Error(data.error);
           }
-          if (payload.error && !payload.scan) {
-            throw new Error(payload.error);
-          }
-          return payload;
-        }).catch(function (error) {
-          if (error && error.message) throw error;
-          throw new Error('Invalid JSON response (' + response.status + ')');
+          return data;
         });
       }
 
@@ -235,8 +240,8 @@
             method: 'POST',
             credentials: 'same-origin',
             headers: {
-              'Accept': 'application/json',
               'Content-Type': 'application/json',
+              'X-Requested-With': 'XMLHttpRequest',
               'X-CSRF-Token': csrf ? (csrf.content || csrf.value || '') : ''
             },
             body: JSON.stringify({ settings: settings })

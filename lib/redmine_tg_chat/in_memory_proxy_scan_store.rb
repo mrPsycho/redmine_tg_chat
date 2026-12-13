@@ -122,6 +122,17 @@ module RedmineTgChat
         update_status!('completed', found_proxy: proxy_url)
       end
 
+      def mark_found!(proxy_url)
+        mutex = InMemoryProxyScanStore.instance_variable_get(:@mutex)
+        scans = InMemoryProxyScanStore.instance_variable_get(:@scans)
+        mutex.synchronize do
+          scan = scans[@id]
+          next if scan.nil?
+          scan['found_proxy'] = proxy_url
+          scan['updated_at'] = Time.respond_to?(:current) ? Time.current : Time.now
+        end
+      end
+
       def mark_failed!(message)
         update_status!('failed', error_message: message)
       end

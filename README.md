@@ -87,7 +87,7 @@ Telegram MTProxy is the MTProto protocol and is not an HTTP or SOCKS5 proxy. It 
 
 ## Smart Proxy Rotation
 
-Smart proxy rotation keeps one working proxy pinned as the sticky active proxy. When Bot API requests succeed, the plugin continues using that proxy. On transport failures such as timeouts, connection resets, proxy failures, or transport-level Telegram errors, it probes the pool in batches of up to 8 proxies and promotes the fastest successful candidate.
+Smart proxy rotation maintains a pool of verified working proxies and rotates a new working proxy into each Telegram Bot API request. Verified proxies are selected round-robin, excluding the immediately previous proxy when alternatives exist. On transport failures such as timeouts, connection resets, proxy failures, or transport-level Telegram errors, the plugin immediately tries another working proxy. Telegram JSON API errors do not invalidate a proxy because they prove the request reached Telegram.
 
 Telegram JSON API errors such as `400`, `401`, `403`, `404`, and `429` do not trigger proxy rotation because they prove that the request reached Telegram. Only transport/proxy failures invalidate the sticky proxy.
 

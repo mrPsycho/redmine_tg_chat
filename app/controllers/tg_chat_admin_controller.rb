@@ -74,6 +74,11 @@ class TgChatAdminController < ApplicationController
       return
     end
 
+    if request.xhr? || request.format.json? || request.content_type.to_s.include?('application/json')
+      render json: build_proxy_scan_payload(scan)
+      return
+    end
+
     respond_to do |format|
       format.json { render json: build_proxy_scan_payload(scan) }
       format.html do

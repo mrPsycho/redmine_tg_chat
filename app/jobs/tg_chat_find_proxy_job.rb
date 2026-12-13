@@ -22,7 +22,20 @@ class TgChatFindProxyJob < ActiveJob::Base
     )
     winner = rotator.find_working_proxy!(
       force_rotate: true,
-      on_batch: ->(batch_results) { scan.append_processed!(batch_results) }
+      on_batch: ->(batch_results) do
+        scan.append_processed!(batch_results)
+        working = batch_results.find { |entry| entry['status'] == 'ok' }
+        if working
+          proxy_url = RedmineTgChat::Socks5HTTP.mask_proxy_url(working['proxy_url'].to_s)
+          if proxy_url
+            if scan.respond_to?(:update!)
+              scan.update!(found_proxy_url: proxy_url) if scan.respond_to?(:found_proxy_url)
+            elsif scan.respond_to?(:mark_found!)
+              scan.mark_found!(proxy_url)
+            end
+          end
+        end
+      end
     )
 
     if winner
