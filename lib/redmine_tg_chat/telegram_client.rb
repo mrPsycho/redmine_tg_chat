@@ -183,7 +183,13 @@ module RedmineTgChat
     end
 
     def build_http(uri)
-      RedmineTgChat::Socks5HTTP.build_http(uri, proxy_url: @proxy_url)
+      timeout = RedmineTgChat::Configuration.proxy_probe_timeout
+      RedmineTgChat::Socks5HTTP.build_http(
+        uri,
+        proxy_url: @proxy_url,
+        open_timeout: timeout,
+        read_timeout: timeout
+      )
     end
 
     def escape_filename(filename)

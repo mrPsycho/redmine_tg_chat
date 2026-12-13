@@ -150,7 +150,7 @@
         } else if (scan.status === 'completed') {
           statusLine.textContent = panel.dataset.found + ' ' + (scan.found_proxy || '');
         } else {
-          statusLine.textContent = panel.dataset.failed + ': ' + (scan.error_message || '');
+          statusLine.textContent = panel.dataset.failed + (scan.error_message ? ': ' + scan.error_message : '');
         }
       }
 
@@ -184,7 +184,7 @@
         window.clearTimeout(pollingTimer);
         var url = panel.dataset.scanStatusUrl + (scanId ? '&scan_id=' + encodeURIComponent(scanId) : '');
         fetch(url, { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
-          .then(function (response) { return response.json(); })
+          .then(parseResponse)
           .then(function (payload) {
             updatePayload(payload);
             if (payload.scan && payload.scan.status === 'running') {
@@ -193,30 +193,61 @@
               findButton.disabled = false;
             }
           })
-          .catch(function () {
-            pollingTimer = window.setTimeout(function () { poll(scanId); }, 1000);
+          .catch(function (error) {
+            findButton.disabled = false;
+            statusLine.textContent = panel.dataset.failed + ': ' + error.message;
           });
+      }
+
+      function parseResponse(response) {
+        var contentType = response.headers.get('Content-Type') || '';
+        if (contentType.indexOf('application/json') === -1) {
+          if (!response.ok) {
+            throw new Error('Request failed (' + response.status + ')');
+          }
+          return response.text().then(function () { return {}; });
+        }
+        return response.json().then(function (payload) {
+          if (!response.ok) {
+            throw new Error(payload.error || payload.error_message || ('Request failed (' + response.status + ')'));
+          }
+          if (payload.error && !payload.scan) {
+            throw new Error(payload.error);
+          }
+          return payload;
+        }).catch(function (error) {
+          if (error && error.message) throw error;
+          throw new Error('Invalid JSON response (' + response.status + ')');
+        });
       }
 
       if (findButton) {
         findButton.addEventListener('click', function () {
           findButton.disabled = true;
-          var csrf = document.querySelector('meta[name="csrf-token"]');
+          var csrf = document.querySelector('meta[name="csrf-token"]') ||
+                     document.querySelector('input[name="authenticity_token"]');
+          var settings = {};
+          ['proxy_list_urls', 'bot_token', 'proxy_probe_timeout', 'proxy_max_candidates_per_scan'].forEach(function (name) {
+            var input = document.querySelector('[name="settings[' + name + ']"]');
+            if (input) settings[name] = input.value;
+          });
           fetch(panel.dataset.startUrl, {
             method: 'POST',
             credentials: 'same-origin',
             headers: {
               'Accept': 'application/json',
-              'X-CSRF-Token': csrf ? csrf.content : ''
-            }
-          }).then(function (response) { return response.json(); })
+              'Content-Type': 'application/json',
+              'X-CSRF-Token': csrf ? (csrf.content || csrf.value || '') : ''
+            },
+            body: JSON.stringify({ settings: settings })
+          }).then(parseResponse)
             .then(function (payload) {
               updatePayload(payload);
               poll(payload.scan ? payload.scan.id : null);
             })
-            .catch(function () {
+            .catch(function (error) {
               findButton.disabled = false;
-              statusLine.textContent = panel.dataset.failed;
+              statusLine.textContent = panel.dataset.failed + ': ' + error.message;
             });
         });
       }

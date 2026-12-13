@@ -48,6 +48,131 @@ module RedmineTgChat
       text
     end
 
+    def tunnel_deadline(open_timeout, read_timeout)
+      timeout = if open_timeout.to_f > 0
+                  open_timeout.to_f
+                elsif read_timeout.to_f > 0
+                  read_timeout.to_f
+                else
+                  10.0
+                end
+      Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+    end
+
+    def remaining_time(deadline)
+      remaining = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      raise Net::OpenTimeout, 'Proxy tunnel establishment timed out' if remaining <= 0
+      remaining
+    end
+
+    def write_all(socket, buffer, deadline)
+      view = buffer.b
+      offset = 0
+      unless socket.respond_to?(:write_nonblock)
+        socket.write(view)
+        return
+      end
+      socket.nonblock = true if socket.respond_to?(:nonblock=)
+      while offset < view.bytesize
+        begin
+          written = socket.write_nonblock(view.byteslice(offset, view.bytesize - offset), exception: false)
+          if written == :wait_writable
+            IO.select(nil, [socket], nil, remaining_time(deadline))
+          elsif written.to_i > 0
+            offset += written.to_i
+          else
+            raise EOFError, 'Unexpected end of proxy socket while writing'
+          end
+        rescue IO::WaitWritable
+          IO.select(nil, [socket], nil, remaining_time(deadline))
+        end
+      end
+    end
+
+    def read_exact(socket, length, deadline = nil)
+      deadline ||= tunnel_deadline(10, 10)
+      data = ''.b
+      unless socket.respond_to?(:read_nonblock)
+        while data.bytesize < length
+          chunk = socket.read(length - data.bytesize)
+          raise EOFError, 'Unexpected end of SOCKS5 response' if chunk.nil? || chunk.empty?
+          data << chunk
+        end
+        return data
+      end
+      while data.bytesize < length
+        begin
+          chunk = socket.read_nonblock(length - data.bytesize, exception: false)
+          if chunk == :wait_readable
+            readable = IO.select([socket], nil, nil, remaining_time(deadline))
+            raise Net::OpenTimeout, 'Proxy tunnel establishment timed out' if readable.nil?
+          elsif chunk.nil? || chunk == ''
+            raise EOFError, 'Unexpected end of SOCKS5 response'
+          else
+            data << chunk
+          end
+        rescue IO::WaitReadable
+          readable = IO.select([socket], nil, nil, remaining_time(deadline))
+          raise Net::OpenTimeout, 'Proxy tunnel establishment timed out' if readable.nil?
+        end
+      end
+      data
+    end
+
+    def read_until(socket, terminator, deadline)
+      data = ''.b
+      loop do
+        begin
+          chunk = socket.read_nonblock(1024, exception: false)
+          if chunk == :wait_readable
+            readable = IO.select([socket], nil, nil, remaining_time(deadline))
+            raise Net::OpenTimeout, 'Proxy tunnel establishment timed out' if readable.nil?
+          elsif chunk.nil? || chunk == ''
+            raise EOFError, 'Unexpected end of proxy response'
+          else
+            data << chunk
+            break if data.include?(terminator)
+          end
+        rescue IO::WaitReadable
+          readable = IO.select([socket], nil, nil, remaining_time(deadline))
+          raise Net::OpenTimeout, 'Proxy tunnel establishment timed out' if readable.nil?
+        end
+      end
+      data
+    end
+
+    def tls_connect(socket, hostname, context, deadline)
+      ssl_socket = OpenSSL::SSL::SSLSocket.new(socket, context)
+      ssl_socket.hostname = hostname
+      ssl_socket.sync_close = true
+      ssl_socket.nonblock = true if ssl_socket.respond_to?(:nonblock=)
+      loop do
+        begin
+          result = ssl_socket.connect_nonblock(exception: false)
+          break if result == true || result == ssl_socket
+          if result == :wait_readable
+            readable = IO.select([ssl_socket.to_io], nil, nil, remaining_time(deadline))
+            raise Net::OpenTimeout, 'Proxy tunnel establishment timed out' if readable.nil?
+          elsif result == :wait_writable
+            writable = IO.select(nil, [ssl_socket.to_io], nil, remaining_time(deadline))
+            raise Net::OpenTimeout, 'Proxy tunnel establishment timed out' if writable.nil?
+          elsif result == 0
+            break
+          elsif result.nil?
+            break
+          end
+        rescue IO::WaitReadable
+          readable = IO.select([ssl_socket.to_io], nil, nil, remaining_time(deadline))
+          raise Net::OpenTimeout, 'Proxy tunnel establishment timed out' if readable.nil?
+        rescue IO::WaitWritable
+          writable = IO.select(nil, [ssl_socket.to_io], nil, remaining_time(deadline))
+          raise Net::OpenTimeout, 'Proxy tunnel establishment timed out' if writable.nil?
+        end
+      end
+      ssl_socket.post_connection_check(hostname) if context.verify_mode == OpenSSL::SSL::VERIFY_PEER
+      ssl_socket
+    end
+
     def build_http(target_uri, proxy_url: nil, open_timeout: 10, read_timeout: 30)
       proxy = parse_proxy(proxy_url)
       uri = target_uri.is_a?(URI) ? target_uri : URI.parse(target_uri.to_s)
@@ -65,6 +190,9 @@ module RedmineTgChat
       http.use_ssl = (uri.scheme.downcase == 'https')
       http.open_timeout = open_timeout
       http.read_timeout = read_timeout
+      http.write_timeout = read_timeout if http.respond_to?(:write_timeout=)
+      http.ssl_timeout = open_timeout if http.respond_to?(:ssl_timeout=)
+      http.continue_timeout = [open_timeout.to_f, 1].max if http.respond_to?(:continue_timeout=)
       http
     end
 
@@ -84,19 +212,22 @@ module RedmineTgChat
         raw_socket = nil
         proxy_socket = nil
         raw_socket = tcp_socket(@tg_chat_proxy.host, @tg_chat_proxy.port)
-        proxy_socket = tls_socket(raw_socket, @tg_chat_proxy.host, ssl_context_for(raw_socket, proxy: true))
+        deadline = Socks5HTTP.tunnel_deadline(@open_timeout, @read_timeout)
+        proxy_socket = tls_socket(raw_socket, @tg_chat_proxy.host,
+                                  ssl_context_for(raw_socket, proxy: true), deadline,
+                                  close_source: true)
 
         auth = nil
         if @tg_chat_proxy.user || @tg_chat_proxy.password
           credentials = "#{@tg_chat_proxy.user.to_s}:#{@tg_chat_proxy.password.to_s}".b
           auth = "Proxy-Authorization: Basic #{[credentials].pack('m0')}\r\n"
         end
-        proxy_socket.write("CONNECT #{address}:#{port} HTTP/1.1\r\n")
-        proxy_socket.write("Host: #{address}:#{port}\r\n")
-        proxy_socket.write(auth.to_s)
-        proxy_socket.write("\r\n")
+        Socks5HTTP.write_all(proxy_socket, "CONNECT #{address}:#{port} HTTP/1.1\r\n", deadline)
+        Socks5HTTP.write_all(proxy_socket, "Host: #{address}:#{port}\r\n", deadline)
+        Socks5HTTP.write_all(proxy_socket, auth.to_s, deadline)
+        Socks5HTTP.write_all(proxy_socket, "\r\n", deadline)
 
-        response = read_headers(proxy_socket)
+        response = Socks5HTTP.read_until(proxy_socket, "\r\n\r\n", deadline)
         status = response.lines.first.to_s.split(' ', 3)[1].to_i
         unless status == 200
           proxy_socket.close rescue nil
@@ -105,7 +236,9 @@ module RedmineTgChat
         end
 
         if use_ssl?
-          target_socket = tls_socket(proxy_socket, address, ssl_context_for(proxy_socket, proxy: false), close_source: false)
+          target_socket = tls_socket(proxy_socket, address,
+                                     ssl_context_for(proxy_socket, proxy: false), deadline,
+                                     close_source: false)
           @socket = Net::BufferedIO.new(target_socket, read_timeout: @read_timeout,
                                            write_timeout: @write_timeout,
                                            continue_timeout: @continue_timeout,
@@ -129,31 +262,17 @@ module RedmineTgChat
 
       def ssl_context_for(source_socket, proxy:)
         context = @ssl_context || OpenSSL::SSL::SSLContext.new
-        context.verify_mode = OpenSSL::SSL::VERIFY_PEER
+        context.verify_mode = proxy ? OpenSSL::SSL::VERIFY_NONE : OpenSSL::SSL::VERIFY_PEER
         context.cert_store ||= OpenSSL::X509::Store.new.tap(&:set_default_paths)
         context.set_params if context.respond_to?(:set_params)
         context
       end
 
-      def tls_socket(source_socket, hostname, context, close_source: true)
-        socket = OpenSSL::SSL::SSLSocket.new(source_socket, context)
-        socket.hostname = hostname
-        socket.sync_close = true
-        socket.connect
-        socket
+      def tls_socket(source_socket, hostname, context, deadline, close_source: true)
+        Socks5HTTP.tls_connect(source_socket, hostname, context, deadline)
       rescue
         source_socket.close rescue nil if close_source
         raise
-      end
-
-      def read_headers(socket)
-        data = ''.b
-        loop do
-          chunk = socket.readpartial(1024)
-          data << chunk
-          break if data.include?("\r\n\r\n")
-        end
-        data
       end
 
       def close_connecting_sockets(*sockets)
@@ -177,8 +296,10 @@ module RedmineTgChat
       end
 
       def connect
+        deadline = Socks5HTTP.tunnel_deadline(@open_timeout, @read_timeout)
         raw_socket = tcp_socket(@tg_chat_proxy.host, @tg_chat_proxy.port)
-        Socks5HTTP.socks_handshake(raw_socket, @tg_chat_proxy, address, port)
+        ssl_socket = nil
+        Socks5HTTP.socks_handshake(raw_socket, @tg_chat_proxy, address, port, deadline)
 
         tunnel_socket = raw_socket
         if use_ssl?
@@ -186,16 +307,14 @@ module RedmineTgChat
           context.verify_mode = OpenSSL::SSL::VERIFY_PEER
           context.cert_store ||= OpenSSL::X509::Store.new.tap(&:set_default_paths)
           context.set_params if context.respond_to?(:set_params)
-          ssl_socket = OpenSSL::SSL::SSLSocket.new(raw_socket, context)
-          ssl_socket.hostname = address
-          ssl_socket.sync_close = true
           begin
-            ssl_socket.connect
+            ssl_socket = Socks5HTTP.tls_connect(raw_socket, address, context, deadline)
+            tunnel_socket = ssl_socket
           rescue
+            ssl_socket.close rescue nil if ssl_socket
             raw_socket.close rescue nil
             raise
           end
-          tunnel_socket = ssl_socket
         end
 
         @socket = Net::BufferedIO.new(tunnel_socket, read_timeout: @read_timeout,
@@ -217,19 +336,20 @@ module RedmineTgChat
       end
     end
 
-    def socks_handshake(socket, proxy, target_host, target_port)
+    def socks_handshake(socket, proxy, target_host, target_port, deadline = nil)
+      deadline ||= tunnel_deadline(10, 10)
       if proxy.user || proxy.password
-        socket.write("\x05\x02\x00\x02".b)
+        write_all(socket, "\x05\x02\x00\x02".b, deadline)
       else
-        socket.write("\x05\x01\x00".b)
+        write_all(socket, "\x05\x01\x00".b, deadline)
       end
 
-      method = read_exact(socket, 2)
+      method = read_exact(socket, 2, deadline)
       raise IOError, 'Invalid SOCKS5 greeting response' unless method.bytesize == 2 && method.getbyte(0) == 5
 
       if proxy.user || proxy.password
         if method.getbyte(1) == 2
-          socks_username_password(socket, proxy)
+          socks_username_password(socket, proxy, deadline)
         elsif method.getbyte(1) != 0
           raise IOError, 'SOCKS5 server rejected authentication'
         end
@@ -250,53 +370,36 @@ module RedmineTgChat
         end
       end
       request << [target_port].pack('n')
-      socket.write(request)
+      write_all(socket, request, deadline)
 
-      header = read_exact(socket, 4)
+      header = read_exact(socket, 4, deadline)
       raise IOError, 'Invalid SOCKS5 connect response' unless header.getbyte(0) == 5
       raise IOError, "SOCKS5 proxy connect failed (reply #{header.getbyte(1)})" unless header.getbyte(1) == 0
 
       atyp = header.getbyte(3)
       case atyp
-      when 1 then read_exact(socket, 4 + 2)
-      when 3 then read_exact(socket, read_exact(socket, 1).getbyte(0) + 2)
-      when 4 then read_exact(socket, 16 + 2)
+      when 1 then read_exact(socket, 4 + 2, deadline)
+      when 3 then read_exact(socket, read_exact(socket, 1, deadline).getbyte(0) + 2, deadline)
+      when 4 then read_exact(socket, 16 + 2, deadline)
       else raise IOError, 'Invalid SOCKS5 address type'
       end
     end
 
-    def socks_username_password(socket, proxy)
+    def socks_username_password(socket, proxy, deadline)
       username = proxy.user.to_s.b
       password = proxy.password.to_s.b
       raise ArgumentError, 'SOCKS5 username or password is too long' if username.bytesize > 255 || password.bytesize > 255
 
-      socket.write([1, username.bytesize].pack('CC') + username + [password.bytesize].pack('C') + password)
-      response = read_exact(socket, 2)
+      write_all(socket, [1, username.bytesize].pack('CC') + username + [password.bytesize].pack('C') + password, deadline)
+      response = read_exact(socket, 2, deadline)
       raise IOError, 'SOCKS5 username/password authentication failed' unless response.getbyte(0) == 1 && response.getbyte(1) == 0
     end
 
     def local_socks_ip(host)
-      Addrinfo.getaddrinfo(host, nil, nil, :STREAM).each do |address|
-        next unless address.ip?
-        begin
-          return IPAddr.new(address.ip_address)
-        rescue IPAddr::InvalidAddressError
-          next
-        end
-      end
-      nil
-    rescue SocketError
+      IPAddr.new(host.to_s)
+    rescue IPAddr::InvalidAddressError
       nil
     end
 
-    def read_exact(socket, length)
-      data = ''.b
-      while data.bytesize < length
-        chunk = socket.read(length - data.bytesize)
-        raise EOFError, 'Unexpected end of SOCKS5 response' if chunk.nil? || chunk.empty?
-        data << chunk
-      end
-      data
-    end
   end
 end

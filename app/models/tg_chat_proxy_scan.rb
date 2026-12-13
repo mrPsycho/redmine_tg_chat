@@ -28,14 +28,21 @@ class TgChatProxyScan < ActiveRecord::Base
   end
 
   def stale_running?
-    status == 'running' && ((started_at || created_at).present? && (started_at || created_at) < STALE_TIMEOUT.ago)
+    status == 'running' &&
+      (((started_at || updated_at || created_at).present?) &&
+       (started_at || updated_at || created_at) < STALE_TIMEOUT.ago)
+  end
+
+  def expire_if_stale!
+    if stale_running?
+      update!(status: 'failed', error_message: 'Proxy scan timed out', finished_at: Time.current)
+    end
+    self
   end
 
   def self.latest_active_or_recent
     scan = order(created_at: :desc, id: :desc).first
-    if scan&.stale_running?
-      scan.update!(status: 'failed', error_message: 'Proxy scan timed out', finished_at: Time.current)
-    end
+    scan&.expire_if_stale!
     scan
   end
 

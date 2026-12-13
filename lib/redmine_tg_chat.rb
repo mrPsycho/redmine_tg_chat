@@ -9,6 +9,7 @@ require_relative 'redmine_tg_chat/telegram_client'
 require_relative 'redmine_tg_chat/formatter'
 require_relative 'redmine_tg_chat/outbound_sync'
 require_relative 'redmine_tg_chat/inbound_handler'
+require_relative 'redmine_tg_chat/in_memory_proxy_scan_store'
 
 module RedmineTgChat
   def self.apply_patches!

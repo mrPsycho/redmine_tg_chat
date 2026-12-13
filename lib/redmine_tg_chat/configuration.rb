@@ -40,9 +40,10 @@ module RedmineTgChat
 
     def proxy_url
       return nil unless proxy_rotation_enabled?
-      return nil unless defined?(TgChatProxyEntry) && TgChatProxyEntry.table_exists?
-
-      TgChatProxyEntry.active_entry&.proxy_url
+      if defined?(TgChatProxyEntry) && TgChatProxyEntry.table_exists?
+        return TgChatProxyEntry.active_entry&.proxy_url || setting(:proxy_url).to_s.presence
+      end
+      setting(:proxy_url).to_s.presence
     end
 
     def proxy_configured?
@@ -50,9 +51,11 @@ module RedmineTgChat
     end
 
     def active_proxy_url
-      return nil unless defined?(TgChatProxyEntry) && TgChatProxyEntry.table_exists?
-
-      TgChatProxyEntry.active_entry&.proxy_url
+      if defined?(TgChatProxyEntry) && TgChatProxyEntry.table_exists?
+        entry_url = TgChatProxyEntry.active_entry&.proxy_url
+        return entry_url if entry_url.present?
+      end
+      setting(:proxy_url).to_s.presence
     end
 
     def proxy_rotation_enabled?

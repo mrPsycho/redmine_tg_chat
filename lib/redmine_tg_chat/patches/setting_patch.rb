@@ -17,7 +17,6 @@ module RedmineTgChat
 
         encrypt_setting_secret(settings, existing, 'bot_token', 'bot_token_encrypted', 'clear_bot_token')
         encrypt_setting_secret(settings, existing, 'webhook_secret', 'webhook_secret_encrypted', 'clear_webhook_secret')
-        settings.delete('proxy_url')
         settings.delete('clear_proxy_url')
         settings.delete('proxy_url_encrypted')
 

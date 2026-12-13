@@ -6,26 +6,46 @@ require 'uri'
 
 module RedmineTgChat
   class ProxyRotator
-    def initialize(api_base_url: nil, bot_token: nil)
+    Candidate = Struct.new(:proxy_url)
+
+    def initialize(api_base_url: nil, bot_token: nil, proxy_list_urls: nil,
+                   proxy_probe_timeout: nil, proxy_max_candidates: nil)
       @api_base_url = (api_base_url || RedmineTgChat::Configuration.api_base_url).to_s.sub(%r{/+\z}, '')
       @bot_token = (bot_token.nil? ? RedmineTgChat::Configuration.bot_token : bot_token).to_s
+      @proxy_list_urls = proxy_list_urls
+      @proxy_probe_timeout = proxy_probe_timeout
+      @proxy_max_candidates = proxy_max_candidates
+      @proxy_list_fetch_errors = []
+      @last_scan_error = nil
+      @last_refresh_candidates = []
     end
 
+    attr_reader :last_scan_error
+
     def refresh_lists!
+      @proxy_list_fetch_errors = []
       fetched_sources = 0
       discovered = {}
 
-      RedmineTgChat::Configuration.proxy_list_urls.each do |source_url|
+      source_candidates = []
+      configured_urls.each do |source_url|
         body = fetch_url(source_url)
-        next if body.nil?
+        if body.nil?
+          @proxy_list_fetch_errors << "#{source_url}: no successful HTTP response"
+          next
+        end
 
         fetched_sources += 1
-        parse_proxy_list(body, source_url).each do |proxy_url|
-          discovered[proxy_url] ||= source_url
-        end
-      rescue StandardError
+        source_candidates << [source_url, parse_proxy_list(body, source_url)]
+      rescue StandardError => e
+        @proxy_list_fetch_errors << safe_error_text(e)
         next
       end
+
+      round_robin_interleave(source_candidates).each do |proxy_url, source_url|
+        discovered[proxy_url] ||= source_url
+      end
+      @last_refresh_candidates = discovered.keys
 
       added = 0
       if TgChatProxyEntry.table_exists?
@@ -50,7 +70,34 @@ module RedmineTgChat
         TgChatProxyEntry.where.not(proxy_url: fetched_urls).where.not(status: 'active').delete_all if fetched_urls.any?
       end
 
-      { fetched_sources: fetched_sources, added: added, total: TgChatProxyEntry.table_exists? ? TgChatProxyEntry.count : 0 }
+      {
+        fetched_sources: fetched_sources,
+        added: added,
+        total: TgChatProxyEntry.table_exists? ? TgChatProxyEntry.count : 0,
+        candidate_count: discovered.length,
+        errors: @proxy_list_fetch_errors.dup
+      }
+    end
+
+    def configured_urls
+      if @proxy_list_urls.present?
+        Array(@proxy_list_urls).flat_map { |value| value.to_s.lines }
+                               .map(&:strip)
+                               .reject(&:blank?)
+                               .uniq
+      else
+        RedmineTgChat::Configuration.proxy_list_urls
+      end
+    end
+
+    def proxy_probe_timeout
+      value = @proxy_probe_timeout.present? ? @proxy_probe_timeout.to_i : RedmineTgChat::Configuration.proxy_probe_timeout
+      [[value, 2].max, 30].min
+    end
+
+    def proxy_max_candidates
+      value = @proxy_max_candidates.present? ? @proxy_max_candidates.to_i : RedmineTgChat::Configuration.proxy_max_candidates_per_scan
+      [[value, 5].max, 200].min
     end
 
     def parse_proxy_list(body, source_url)
@@ -143,8 +190,23 @@ module RedmineTgChat
     end
 
     def find_working_proxy!(force_rotate: false, on_batch: nil)
-      refresh_lists! if TgChatProxyEntry.table_exists? && TgChatProxyEntry.count.zero?
-      return nil unless TgChatProxyEntry.table_exists?
+      @last_scan_error = nil
+
+      unless TgChatProxyEntry.table_exists?
+        return find_working_proxy_without_tables!(on_batch)
+      end
+
+      refresh_result = refresh_lists! if TgChatProxyEntry.count.zero?
+      if TgChatProxyEntry.count.zero?
+        @last_scan_error = if refresh_result && refresh_result[:candidate_count].to_i.zero?
+                             refresh_result[:fetched_sources].to_i.zero? ?
+                               'Failed to fetch proxy lists: no sources could be fetched' :
+                               'Proxy lists fetched, but contained no usable proxies'
+                           else
+                             'No cached or fetched proxies are available'
+                           end
+        return nil
+      end
 
       if force_rotate
         TgChatProxyEntry.active_entries.update_all(status: 'unchecked', updated_at: Time.current)
@@ -152,11 +214,11 @@ module RedmineTgChat
 
       stale = 15.minutes.ago
       if TgChatProxyEntry.maximum(:updated_at).present? && TgChatProxyEntry.maximum(:updated_at) < stale
-        refresh_lists!
+        refresh_result = refresh_lists!
       end
 
       scanned = 0
-      while scanned < Configuration.proxy_max_candidates_per_scan
+      while scanned < proxy_max_candidates
         candidates = TgChatProxyEntry.unchecked_entries.ordered_candidates.limit(8).to_a
         if candidates.empty?
           candidates = TgChatProxyEntry.failed_entries.ordered_candidates.limit(8).to_a
@@ -164,7 +226,7 @@ module RedmineTgChat
         end
         break if candidates.empty?
 
-        batch_limit = [8, Configuration.proxy_max_candidates_per_scan - scanned].min
+        batch_limit = [8, proxy_max_candidates - scanned].min
         candidates = candidates.first(batch_limit)
         results = probe_batch(candidates)
         scanned += candidates.length
@@ -198,32 +260,93 @@ module RedmineTgChat
         end
       end
 
+      source_note = @proxy_list_fetch_errors.any? ?
+        "(#{@proxy_list_fetch_errors.length} list source#{@proxy_list_fetch_errors.length == 1 ? '' : 's'} failed)" :
+        nil
+      @last_scan_error = "No working proxy found after checking #{scanned} candidates"
+      @last_scan_error += " #{source_note}" if source_note
+      @last_scan_error += ': ' + @proxy_list_fetch_errors.join('; ') if @proxy_list_fetch_errors.any?
+      nil
+    end
+
+    def find_working_proxy_without_tables!(on_batch)
+      refresh_result = refresh_lists!
+      candidates = @last_refresh_candidates.first(proxy_max_candidates)
+
+      if candidates.empty?
+        @last_scan_error = if refresh_result[:fetched_sources].to_i.zero?
+                             "Failed to fetch proxy lists: #{@proxy_list_fetch_errors.join('; ')}"
+                           else
+                             'Proxy lists fetched, but contained no usable proxies'
+                           end
+        return nil
+      end
+
+      entries = candidates.map { |url| Candidate.new(url) }
+      scanned = 0
+
+      while scanned < candidates.length
+        batch = entries.slice(scanned, 8) || []
+        break if batch.empty?
+        results = probe_batch(batch)
+        scanned += batch.length
+
+        batch_results = batch.zip(results).map do |entry, result|
+          {
+            'proxy_url' => RedmineTgChat::Socks5HTTP.mask_proxy_url(entry.proxy_url),
+            'status' => result[:success] ? 'ok' : 'failed',
+            'error' => result[:success] ? nil : safe_error_text(result[:error]),
+            'duration_ms' => result[:duration_ms]
+          }
+        end
+        on_batch.call(batch_results) if on_batch
+
+        winner = batch.zip(results).find { |_entry, result| result[:success] }
+        if winner
+          proxy_url = winner.first.proxy_url
+          persist_fallback_proxy!(proxy_url)
+          return proxy_url
+        end
+      end
+
+      source_note = @proxy_list_fetch_errors.any? ?
+        "(#{@proxy_list_fetch_errors.length} list source#{@proxy_list_fetch_errors.length == 1 ? '' : 's'} failed)" :
+        nil
+      @last_scan_error = "No working proxy found after checking #{scanned} candidates"
+      @last_scan_error += " #{source_note}" if source_note
+      @last_scan_error += ': ' + @proxy_list_fetch_errors.join('; ') if @proxy_list_fetch_errors.any?
       nil
     end
 
     def probe_proxy(proxy_url)
       uri = URI.parse("#{@api_base_url}/")
       base_path = uri.path.to_s.sub(%r{/+\z}, '')
-      uri.path = if @bot_token.present?
-                   "#{base_path}/bot#{@bot_token}/getMe"
-                 else
-                   "#{base_path}/"
-                 end
+      token = @bot_token.present? ? @bot_token : '000000:probe'
+      uri.path = "#{base_path}/bot#{token}/getMe"
 
       http = RedmineTgChat::Socks5HTTP.build_http(
         uri,
         proxy_url: proxy_url,
-        open_timeout: Configuration.proxy_probe_timeout,
-        read_timeout: Configuration.proxy_probe_timeout
+        open_timeout: proxy_probe_timeout,
+        read_timeout: proxy_probe_timeout
       )
-      response = http.get(uri.request_uri)
-
-      if @bot_token.present?
+      begin
+        response = http.get(uri.request_uri)
         payload = JSON.parse(response.body)
-        return false unless payload.is_a?(Hash) && payload['ok'] == true
+        return true if payload.is_a?(Hash) &&
+                       payload['ok'] == true &&
+                       response.is_a?(Net::HTTPSuccess)
+        return true if payload.is_a?(Hash) &&
+                       payload['ok'] == false &&
+                       [401, 404].include?(payload['error_code'].to_i) &&
+                       payload['description'].is_a?(String) &&
+                       !payload['description'].strip.empty?
+        false
+      rescue JSON::ParserError
+        false
+      ensure
+        http.finish rescue nil if http.started?
       end
-
-      response.is_a?(Net::HTTPSuccess)
     end
 
     def fetch_url(url, hop = 0)
@@ -234,6 +357,9 @@ module RedmineTgChat
       http.use_ssl = uri.scheme == 'https'
       http.open_timeout = 8
       http.read_timeout = 15
+      http.write_timeout = 15 if http.respond_to?(:write_timeout=)
+      http.ssl_timeout = 8 if http.respond_to?(:ssl_timeout=)
+      http.continue_timeout = 1 if http.respond_to?(:continue_timeout=)
       response = http.get(uri.request_uri)
 
       case response
@@ -247,6 +373,41 @@ module RedmineTgChat
     end
 
     private
+
+    def round_robin_interleave(source_candidates)
+      result = []
+      indexes = Hash.new(0)
+      loop do
+        added = false
+        source_candidates.each do |source_url, urls|
+          index = indexes[source_url]
+          if index < urls.length
+            result << [urls[index], source_url]
+            indexes[source_url] = index + 1
+            added = true
+          end
+        end
+        break unless added
+      end
+      result
+    end
+
+    def persist_fallback_proxy!(proxy_url)
+      return unless defined?(Setting)
+      current = Setting.plugin_redmine_tg_chat rescue {}
+      hash = if current.respond_to?(:to_unsafe_h)
+               current.to_unsafe_h
+             elsif current.respond_to?(:to_h)
+               current.to_h
+             else
+               {}
+             end
+      hash = hash.each_with_object({}) { |(key, value), memo| memo[key.to_s] = value }
+      hash['proxy_url'] = proxy_url
+      Setting.plugin_redmine_tg_chat = hash
+    rescue StandardError
+      nil
+    end
 
     def inferred_scheme_for(source_url)
       filename = URI.parse(source_url).path.to_s.downcase
@@ -268,7 +429,7 @@ module RedmineTgChat
 
     def probe_batch(candidates)
       workers = candidates.first(8).map do |entry|
-        Thread.new do
+        thread = Thread.new do
           started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
           begin
             success = probe_proxy(entry.proxy_url)
@@ -279,9 +440,29 @@ module RedmineTgChat
             { success: false, elapsed: elapsed, duration_ms: (elapsed * 1000).round, error: e }
           end
         end
+        [thread, entry]
       end
 
-      workers.map(&:value)
+      batch_deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) +
+                       proxy_probe_timeout.to_f + 2.0
+      workers.map do |thread, entry|
+        remaining = batch_deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        unless thread.join([remaining, 0.01].max)
+          remaining = batch_deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          if remaining > 0
+            thread.join([remaining, 0.01].max)
+          end
+        end
+        if thread.alive?
+          thread.kill
+          thread.join(0.2)
+          elapsed = proxy_probe_timeout.to_f + 2.0
+          elapsed_error = Net::OpenTimeout.new("Proxy probe watchdog timed out after #{elapsed.round(1)} seconds")
+          { success: false, elapsed: elapsed, duration_ms: (elapsed * 1000).round, error: elapsed_error }
+        else
+          thread.value
+        end
+      end
     end
 
     def mark_failed(entry, error)

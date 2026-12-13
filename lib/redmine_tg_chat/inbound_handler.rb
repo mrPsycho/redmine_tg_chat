@@ -36,6 +36,8 @@ module RedmineTgChat
 
     def process_update(update_hash)
       message = update_hash['message'] || update_hash[:message]
+      message ||= update_hash if update_hash.is_a?(Hash) &&
+                                (update_hash['chat'] || update_hash[:chat])
       return unless message
 
       chat_id = message.dig('chat', 'id') || message.dig(:chat, :id)
