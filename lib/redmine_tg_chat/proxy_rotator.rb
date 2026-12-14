@@ -228,6 +228,14 @@ module RedmineTgChat
                                      .to_a
                                      .reject { |entry| attempted.include?(entry.proxy_url) }
 
+        unless candidates.empty?
+          last_used = self.class.last_used_proxy_url
+          if candidates.length > 1 && last_used.present?
+            not_last_used = candidates.reject { |entry| entry.proxy_url == last_used }
+            candidates = not_last_used unless not_last_used.empty?
+          end
+        end
+
         candidate = candidates.first
         unless candidate
           remaining = TgChatProxyEntry.unchecked_entries.exists? ||
