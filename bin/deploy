@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+ROOT=$(cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
 
 usage() {
@@ -126,6 +126,7 @@ fi
 redmine_path=${REDMINE_PATH:-~/redmine}
 
 run_remote() {
+  # shellcheck disable=SC2029
   ssh "${ssh_opts[@]}" "$target" "$@"
 }
 
