@@ -55,17 +55,21 @@ if "://" in text:
     if not host:
         raise SystemExit(1)
     text = host
-elif re.search(r"(?:^|\s)([^@\s]+@[^@\s]+)", text):
-    text = re.search(r"(?:^|\s)([^@\s]+@[^@\s]+)", text).group(1)
-elif re.search(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?(?![\w.])", text):
-    text = re.search(
-        r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?(?![\w.])",
-        text,
-    ).group(0)
-elif re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?", text):
-    pass
 else:
-    raise SystemExit(1)
+    ip_match = re.search(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?(?![\w.])", text)
+    if ip_match:
+        host = ip_match.group(0)
+        parts = text.strip().split()
+        if len(parts) >= 5 and parts[1] == "/" and parts[3] == "/":
+            configured_user = parts[2]
+            ssh_user = "redmine" if configured_user == "user" else configured_user
+            text = f"{ssh_user}@{host}"
+        else:
+            text = host
+    elif re.search(r"(?:^|\s)([^@\s]+@[^@\s]+)", text):
+        text = re.search(r"(?:^|\s)([^@\s]+@[^@\s]+)", text).group(1)
+    elif not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?", text):
+        raise SystemExit(1)
 
 user_match = re.match(r"^([^@\s]+)@", text)
 if not user_match:
