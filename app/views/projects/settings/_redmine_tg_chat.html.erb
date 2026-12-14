@@ -31,6 +31,11 @@
   <%= submit_tag l(:button_save) %>
 <% end %>
 
+<%= form_tag verify_project_tg_chat_settings_path(@project), method: :post do %>
+  <%= hidden_field_tag 'chat_id', subscription&.chat_id %>
+  <%= submit_tag l(:button_redmine_tg_chat_verify_chat) %>
+<% end %>
+
 <h3><%= l(:label_redmine_tg_chat_recent_topics) %></h3>
 <div class="autoscroll">
   <table class="list">

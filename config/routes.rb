@@ -29,3 +29,6 @@ patch 'projects/:project_id/tg_chat_settings',
       as: :project_tg_chat_settings
 put 'projects/:project_id/tg_chat_settings',
     to: 'tg_chat_project_settings#update'
+post 'projects/:project_id/tg_chat_settings/verify',
+     to: 'tg_chat_project_settings#verify',
+     as: :verify_project_tg_chat_settings

@@ -43,6 +43,14 @@ module RedmineTgChat
       api_request('getMe')
     end
 
+    def get_chat(chat_id:)
+      api_request('getChat', chat_id: chat_id)
+    end
+
+    def get_chat_member(chat_id:, user_id:)
+      api_request('getChatMember', chat_id: chat_id, user_id: user_id)
+    end
+
     def create_forum_topic(chat_id:, name:)
       api_request('createForumTopic', chat_id: chat_id, name: name.to_s.slice(0, 128))
     end

@@ -59,6 +59,10 @@ ru:
   notice_redmine_tg_chat_webhook_deleted: Вебхук Telegram успешно удалён.
   notice_redmine_tg_chat_bot_user_ready: "Резервный пользователь Telegram '%{login}' готов."
   notice_redmine_tg_chat_project_settings_saved: Настройки Telegram-чата проекта сохранены.
+  notice_redmine_tg_chat_chat_verified: "Чат '%{title}' проверен с ботом @%{username}."
+  button_redmine_tg_chat_verify_chat: Проверить чат и права
+  warning_redmine_tg_chat_chat_id_missing: Укажите ID чата Telegram перед проверкой.
+  warning_redmine_tg_chat_check_failed: "Проверка чата не выполнена: %{message}"
   notice_redmine_tg_chat_proxies_refreshed: "Списки прокси обновлены: добавлено %{added}, всего в пуле %{total}."
   notice_redmine_tg_chat_proxy_pinned: "Закреплен рабочий прокси: %{proxy}"
   notice_redmine_tg_chat_proxy_scan_started: Поиск прокси запущен в фоновом режиме.

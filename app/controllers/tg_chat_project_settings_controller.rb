@@ -27,10 +27,51 @@ class TgChatProjectSettingsController < ApplicationController
       )
       subscription.save!
       flash[:notice] = l(:notice_redmine_tg_chat_project_settings_saved)
+      add_chat_verification_flash(subscription) if enabled
     end
   rescue ActiveRecord::RecordInvalid, ActiveRecord::RecordNotDestroyed => e
     flash[:error] = l(:error_redmine_tg_chat_project_settings_saved, message: e.message)
   ensure
     redirect_to settings_project_path(@project, tab: 'redmine_tg_chat')
+  end
+
+  def verify
+    subscription = TgChatProjectSubscription.for_project(@project)
+    chat_id = params[:chat_id].to_s.strip
+    chat_id = subscription.chat_id.to_s if chat_id.blank?
+
+    if chat_id.blank?
+      flash[:warning] = l(:warning_redmine_tg_chat_chat_id_missing)
+    else
+      add_chat_verification_flash(
+        subscription || TgChatProjectSubscription.new(project: @project, chat_id: chat_id),
+        chat_id: chat_id
+      )
+    end
+  ensure
+    redirect_to settings_project_path(@project, tab: 'redmine_tg_chat')
+  end
+
+  private
+
+  def add_chat_verification_flash(subscription, chat_id: nil)
+    chat_id ||= subscription.chat_id
+    result = RedmineTgChat::ChatVerifier.new.verify(
+      chat_id: chat_id,
+      auto_create_topics: subscription.auto_create_topics?
+    )
+
+    if result[:ok]
+      flash[:notice] = [
+        l(:notice_redmine_tg_chat_project_settings_saved),
+        l(:notice_redmine_tg_chat_chat_verified,
+          title: result[:chat_title], username: result[:bot_username])
+      ].join(' ')
+    elsif result[:warnings].present?
+      flash[:warning] = result[:warnings].join(' ')
+    end
+  rescue StandardError => e
+    flash[:warning] = l(:warning_redmine_tg_chat_check_failed,
+                        message: RedmineTgChat::TelegramClient.safe_error_message(e))
   end
 end

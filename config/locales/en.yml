@@ -59,6 +59,10 @@ en:
   notice_redmine_tg_chat_webhook_deleted: Telegram webhook was deleted successfully.
   notice_redmine_tg_chat_bot_user_ready: "The fallback Telegram user '%{login}' is ready."
   notice_redmine_tg_chat_project_settings_saved: Telegram Chat project settings were saved.
+  notice_redmine_tg_chat_chat_verified: "Verified chat '%{title}' with @%{username}."
+  button_redmine_tg_chat_verify_chat: Verify Chat & Permissions
+  warning_redmine_tg_chat_chat_id_missing: Enter a Telegram chat ID before verifying the chat.
+  warning_redmine_tg_chat_check_failed: "Chat verification could not be completed: %{message}"
   notice_redmine_tg_chat_proxies_refreshed: "Proxy lists refreshed: %{added} added, %{total} in pool."
   notice_redmine_tg_chat_proxy_pinned: "Working proxy pinned: %{proxy}"
   notice_redmine_tg_chat_proxy_scan_started: Proxy discovery scan started in the background.
