@@ -112,6 +112,16 @@ When updating plugin settings, leave a secret password field blank to preserve t
 
 Keep local Redmine connection credentials in `.redmine`; it is intentionally ignored by Git. After a plugin update or a production reload, restart Puma and verify the **Project Settings → Telegram Chat** tab. The plugin applies its patches directly at load time and again through Rails' reload hook.
 
+## Deployment helper
+
+Use `./bin/deploy` to pull this plugin, migrate it in production, touch Redmine's restart file, restart an active Redmine/Puma/Unicorn service if passwordless sudo is available, and show the deployed SHA and recent production log. Set `REDMINE_SSH_TARGET` (for example `redmine@example.com`) or keep a supported SSH target in `.redmine`.
+
+```bash
+./bin/deploy
+./bin/deploy --logs 50
+./bin/deploy --status
+```
+
 ## Project subscription setup
 
 1. Open a Redmine project and enable the **Redmine TG Chat** project module.
