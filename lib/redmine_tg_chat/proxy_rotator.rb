@@ -319,14 +319,14 @@ module RedmineTgChat
       scanned = 0
       first_winner = nil
       while scanned < proxy_max_candidates
-        candidates = TgChatProxyEntry.unchecked_entries.ordered_candidates.limit(8).to_a
+        candidates = TgChatProxyEntry.unchecked_entries.ordered_candidates.limit(24).to_a
         if candidates.empty?
-          candidates = TgChatProxyEntry.failed_entries.ordered_candidates.limit(8).to_a
+          candidates = TgChatProxyEntry.failed_entries.ordered_candidates.limit(24).to_a
           candidates.each { |entry| entry.update_columns(status: 'unchecked', updated_at: Time.current) }
         end
         break if candidates.empty?
 
-        batch_limit = [8, proxy_max_candidates - scanned].min
+        batch_limit = [24, proxy_max_candidates - scanned].min
         candidates = candidates.first(batch_limit)
         results = probe_batch(candidates)
         scanned += candidates.length
@@ -395,7 +395,7 @@ module RedmineTgChat
       working = []
 
       while scanned < candidates.length
-        batch = entries.slice(scanned, 8) || []
+        batch = entries.slice(scanned, 24) || []
         break if batch.empty?
         results = probe_batch(batch)
         scanned += batch.length
@@ -549,7 +549,7 @@ module RedmineTgChat
     end
 
     def probe_batch(candidates)
-      workers = candidates.first(8).map do |entry|
+      workers = candidates.first(24).map do |entry|
         thread = Thread.new do
           started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
           begin

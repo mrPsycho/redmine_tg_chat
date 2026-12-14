@@ -9,9 +9,23 @@ class ProxyRotatorTest < ActiveSupport::TestCase
   def test_proxy_list_urls_fall_back_to_defaults
     RedmineTgChat::Configuration.stub(:setting, nil) do
       assert_equal [
-        'https://raw.githubusercontent.com/iplocate/free-proxy-list/main/protocols/socks5.txt',
-        'https://raw.githubusercontent.com/iplocate/free-proxy-list/main/all-proxies.txt'
+        'https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt',
+        'https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/socks5/data.txt',
+        'https://raw.githubusercontent.com/vakhov/fresh-proxy-list/master/socks5.txt',
+        'https://raw.githubusercontent.com/vakhov/fresh-proxy-list/master/http.txt',
+        'https://raw.githubusercontent.com/vakhov/fresh-proxy-list/master/https.txt'
       ], RedmineTgChat::Configuration.proxy_list_urls
+    end
+  end
+
+  def test_legacy_saved_proxy_url_is_replaced_by_fresh_defaults
+    RedmineTgChat::Configuration.stub(:setting, lambda { |key|
+      if key == :proxy_list_urls
+        'https://raw.githubusercontent.com/iplocate/free-proxy-list/refs/heads/main/all-proxies.txt'
+      end
+    }) do
+      assert_includes RedmineTgChat::Configuration.proxy_list_urls,
+                      'https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt'
     end
   end
 

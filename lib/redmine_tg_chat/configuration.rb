@@ -2,7 +2,19 @@ require 'securerandom'
 
 module RedmineTgChat
   module Configuration
-    DEFAULT_PROXY_LIST_URLS = "https://raw.githubusercontent.com/iplocate/free-proxy-list/main/protocols/socks5.txt\nhttps://raw.githubusercontent.com/iplocate/free-proxy-list/main/all-proxies.txt".freeze
+    DEFAULT_PROXY_LIST_URLS = <<~PROXY_URLS.freeze
+      https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt
+      https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/socks5/data.txt
+      https://raw.githubusercontent.com/vakhov/fresh-proxy-list/master/socks5.txt
+      https://raw.githubusercontent.com/vakhov/fresh-proxy-list/master/http.txt
+      https://raw.githubusercontent.com/vakhov/fresh-proxy-list/master/https.txt
+    PROXY_URLS
+
+    LEGACY_PROXY_LIST_URLS = [
+      'https://raw.githubusercontent.com/iplocate/free-proxy-list/main/protocols/socks5.txt',
+      'https://raw.githubusercontent.com/iplocate/free-proxy-list/main/all-proxies.txt',
+      'https://raw.githubusercontent.com/iplocate/free-proxy-list/refs/heads/main/all-proxies.txt'
+    ].freeze
 
     module_function
 
@@ -66,16 +78,22 @@ module RedmineTgChat
 
     def proxy_list_urls
       configured = setting(:proxy_list_urls).to_s
-      source = configured.present? ? configured : DEFAULT_PROXY_LIST_URLS
+      source = if configured.present? && LEGACY_PROXY_LIST_URLS.none? { |url| configured.include?(url) }
+                 configured
+               else
+                 DEFAULT_PROXY_LIST_URLS
+               end
       source.lines.map(&:strip).reject(&:blank?).uniq
     end
 
     def proxy_probe_timeout
-      clamped_integer(setting(:proxy_probe_timeout), 2, 30, 4)
+      value = clamped_integer(setting(:proxy_probe_timeout), 2, 30, 3)
+      value == 2 ? 3 : value
     end
 
     def proxy_max_candidates_per_scan
-      clamped_integer(setting(:proxy_max_candidates_per_scan), 5, 200, 40)
+      value = clamped_integer(setting(:proxy_max_candidates_per_scan), 5, 200, 40)
+      value == 15 ? 40 : value
     end
 
     def masked_proxy_url
