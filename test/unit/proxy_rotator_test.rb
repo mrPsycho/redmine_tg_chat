@@ -4,6 +4,7 @@ class ProxyRotatorTest < ActiveSupport::TestCase
   def setup
     TgChatProxyEntry.delete_all if TgChatProxyEntry.table_exists?
     TgChatProxyScan.delete_all if defined?(TgChatProxyScan) && TgChatProxyScan.table_exists?
+    RedmineTgChat::ProxyRotator.instance_variable_set(:@last_used_proxy_url, nil)
   end
 
   def test_proxy_list_urls_fall_back_to_defaults

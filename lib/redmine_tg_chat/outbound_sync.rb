@@ -32,7 +32,21 @@ module RedmineTgChat
         send_attachment(client, topic, attachment)
       end
     rescue TelegramClient::ApiError => e
-      Rails.logger.warn("[redmine_tg_chat] outbound issue sync failed (#{e.error_code}): #{e.description}")
+      if e.error_code.to_i == 400 && e.description.to_s.include?('not enough rights')
+        Rails.logger.error(
+          "[redmine_tg_chat] outbound issue sync failed (#{e.error_code}): " \
+          "Telegram denied createForumTopic. Ensure the bot is an administrator in the forum " \
+          "supergroup and that 'Manage Topics' is enabled. #{e.description}"
+        )
+      else
+        Rails.logger.warn("[redmine_tg_chat] outbound issue sync failed (#{e.error_code}): #{e.description}")
+      end
+      nil
+    rescue StandardError => e
+      Rails.logger.error(
+        "[redmine_tg_chat] unexpected outbound issue sync failure: " \
+        "#{TelegramClient.safe_error_message(e)}"
+      )
       nil
     rescue ActiveRecord::RecordNotFound
       nil

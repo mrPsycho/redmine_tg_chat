@@ -163,4 +163,37 @@ class OutboundSyncTest < ActiveSupport::TestCase
       end
     end
   end
+
+  def test_topic_permission_error_is_logged_with_admin_action
+    subscription = FakeSubscription.new(chat_id: '-1001', enabled: true,
+                                        auto_create_topics: true, replicate_journals: true)
+    @project.define_singleton_method(:module_enabled?) { |_name| true }
+    client = Object.new
+    client.define_singleton_method(:create_forum_topic) do |_args|
+      raise RedmineTgChat::TelegramClient::ApiError.new(
+        400,
+        'Bad Request: not enough rights to create a topic'
+      )
+    end
+    log_message = nil
+    logger = Object.new
+    logger.define_singleton_method(:error) { |message| log_message = message }
+
+    Issue.stub(:find_by, @issue) do
+      ::TgChatProjectSubscription.stub(:for_project, subscription) do
+        ::TgChatIssueTopic.stub(:exists?, false) do
+          RedmineTgChat::Formatter.stub(:topic_title, 'Test topic') do
+            RedmineTgChat::TelegramClient.stub(:new, client) do
+              Rails.stub(:logger, logger) do
+                assert_nil RedmineTgChat::OutboundSync.sync_new_issue(42)
+              end
+            end
+          end
+        end
+      end
+    end
+
+    assert_includes log_message, 'Ensure the bot is an administrator'
+    assert_includes log_message, 'Manage Topics'
+  end
 end
