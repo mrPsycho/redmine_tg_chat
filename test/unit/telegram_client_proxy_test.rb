@@ -148,6 +148,30 @@ class TelegramClientProxyTest < ActiveSupport::TestCase
                     "\x05\x01\x00\x03\x07\x38.8.8.8\x01\xBB".b
   end
 
+  def test_multipart_body_is_cached_for_proxy_retries
+    require 'tempfile'
+    file = Tempfile.new(['telegram', '.png'])
+    file.binmode
+    file.write('PNG-data')
+    file.close
+
+    client = RedmineTgChat::TelegramClient.new('123456:test', proxy_url: 'http://proxy.example:8080')
+    request = nil
+
+    client.stub(:perform_http, ->(_uri, built_request) {
+      request = built_request
+      Struct.new(:body, :code).new('{"ok":true,"result":{"message_id":1}}', '200')
+    }) do
+      result = client.send_document(chat_id: '-1001', file_path: file.path,
+                                    filename: 'image.png', content_type: 'image/png')
+      assert_equal 1, result['message_id']
+      assert_includes request.body, 'PNG-data'
+      assert_includes request.body, 'image.png'
+    end
+  ensure
+    file&.close!
+  end
+
   def test_credential_redaction
     message = 'failed: http://alice:p%40ss@proxy.example:8080 and 123456:secret'
     redacted = RedmineTgChat::Socks5HTTP.redact_credentials(message)

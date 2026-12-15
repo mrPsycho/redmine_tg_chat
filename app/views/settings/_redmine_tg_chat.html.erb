@@ -93,7 +93,7 @@
     <% active_entry = TgChatProxyEntry.active_entry %>
     <p>
       <label><%= l(:label_redmine_tg_chat_active_proxy) %></label>
-      <code id="tg-chat-active-proxy"><%= h(active_entry ? RedmineTgChat::Socks5HTTP.mask_proxy_url(active_entry.proxy_url) : l(:label_redmine_tg_chat_no_active_proxy)) %></code>
+      <code id="tg-chat-active-proxy"><%= h(active_entry ? RedmineTgChat::Socks5HTTP.mask_proxy_url(active_entry.proxy_url) : (RedmineTgChat::Configuration.proxy_rotation_enabled? ? l(:text_redmine_tg_chat_proxy_scan_scanning) : l(:label_redmine_tg_chat_no_active_proxy))) %></code>
       <% if active_entry&.last_succeeded_at %>
         <span class="info">
           <%= l(:label_redmine_tg_chat_last_succeeded) %>: <%= format_time(active_entry.last_succeeded_at) %>
