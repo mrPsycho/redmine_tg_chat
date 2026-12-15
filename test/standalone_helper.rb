@@ -163,7 +163,8 @@ end
   CreateTgChatUserMappings,
   CreateTgChatSyncedMessages,
   CreateTgChatProxyEntries,
-  CreateTgChatProxyScans
+  CreateTgChatProxyScans,
+  ResetConversationModeToExplicitMarks
 ].each do |migration|
   migration.new.migrate(:up)
 end

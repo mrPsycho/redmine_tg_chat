@@ -51,4 +51,26 @@ class SettingPatchTest < ActiveSupport::TestCase
 
     assert_equal '', normalized['webhook_secret_encrypted']
   end
+
+  def test_plugin_assignment_preserves_both_encrypted_secrets
+    setting = Setting.new
+    incoming = {
+      'default_conversation_active' => '0',
+      'bot_token_encrypted' => 'existing-bot-ciphertext',
+      'webhook_secret_encrypted' => 'existing-webhook-ciphertext'
+    }
+    existing = {
+      'bot_token_encrypted' => 'existing-bot-ciphertext',
+      'webhook_secret_encrypted' => 'existing-webhook-ciphertext'
+    }
+
+    setting.send(:encrypt_setting_secret, incoming, existing,
+                 'bot_token', 'bot_token_encrypted', 'clear_bot_token')
+    setting.send(:encrypt_setting_secret, incoming, existing,
+                 'webhook_secret', 'webhook_secret_encrypted', 'clear_webhook_secret')
+
+    assert_equal 'existing-bot-ciphertext', incoming['bot_token_encrypted']
+    assert_equal 'existing-webhook-ciphertext', incoming['webhook_secret_encrypted']
+    assert_equal '0', incoming['default_conversation_active']
+  end
 end
