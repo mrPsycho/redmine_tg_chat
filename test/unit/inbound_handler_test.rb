@@ -5,13 +5,15 @@ class InboundHandlerTest < ActiveSupport::TestCase
 
   class FakeIssue
     attr_accessor :status
-    attr_reader :id
+    attr_reader :id, :journal_count, :journal_notes
 
     def initialize(status: Status.new(id: 1, name: 'New'), statuses: [])
       @id = 42
       @status = status
       @statuses = statuses
       @journal = nil
+      @journal_count = 0
+      @journal_notes = []
     end
 
     def status=(value)
@@ -23,6 +25,8 @@ class InboundHandlerTest < ActiveSupport::TestCase
     end
 
     def init_journal(author, note)
+      @journal_count += 1
+      @journal_notes << note
       @journal = Struct.new(:details).new([])
       @journal.define_singleton_method(:journalize_attachment) do |_attachment, _action|
         true
@@ -103,6 +107,66 @@ class InboundHandlerTest < ActiveSupport::TestCase
     end
 
     assert_not @topic.conversation_active?
+    client.verify
+  end
+
+  def test_bug_report_sequence_syncs_only_between_conversation_commands
+    Setting.plugin_redmine_tg_chat = { 'bot_username' => 'efa_redmine_tg_chat' }
+    client = Minitest::Mock.new
+    client.expect :get_me, { 'username' => 'efa_redmine_tg_bot' }, []
+    client.expect :send_message, { 'message_id' => 901 }, [chat_id: '-1001', text: 'Conversation mode enabled. Messages in this topic will be posted to Redmine issue #42.', message_thread_id: 100]
+    client.expect :send_message, { 'message_id' => 902 }, [chat_id: '-1001', text: 'Conversation mode paused. Messages in this topic will no longer be sent to Redmine issue #42.', message_thread_id: 100]
+
+    fallback = Struct.new(:id, :anonymous?).new(99, false)
+    RedmineTgChat::Configuration.stub(:fallback_bot_user, fallback) do
+      TgChatUserMapping.stub(:find_user_by_telegram_username, nil) do
+        TgChatSyncedMessage.stub(:create, true) do
+          with_topic_lookup do
+            RedmineTgChat::TelegramClient.stub(:new, client) do
+              RedmineTgChat::InboundHandler.process_update(message('оееее', 'message_id' => 800))
+              assert_equal 0, @issue.journal_count
+
+              RedmineTgChat::InboundHandler.process_update(message('/start_conversation@efa_redmine_tg_bot', 'message_id' => 801))
+              assert_equal 'efa_redmine_tg_bot', RedmineTgChat::Configuration.bot_username
+              assert @topic.conversation_active?
+              assert_equal 0, @issue.journal_count
+
+              RedmineTgChat::InboundHandler.process_update(message('testing', 'message_id' => 802))
+              assert_equal 1, @issue.journal_count
+
+              RedmineTgChat::InboundHandler.process_update(message('бла бла', 'message_id' => 803))
+              assert_equal 2, @issue.journal_count
+
+              RedmineTgChat::InboundHandler.process_update(message('/stop_conversation@efa_redmine_tg_bot', 'message_id' => 804))
+              assert_not @topic.conversation_active?
+              assert_equal 2, @issue.journal_count
+
+              RedmineTgChat::InboundHandler.process_update(message('после остановки', 'message_id' => 805))
+              assert_equal 2, @issue.journal_count
+            end
+          end
+        end
+      end
+    end
+
+    assert_includes @issue.journal_notes, "[Telegram: Alice (@alice)]\ntesting"
+    assert_includes @issue.journal_notes, "[Telegram: Alice (@alice)]\nбла бла"
+    client.verify
+  end
+
+  def test_command_for_unrelated_bot_is_ignored
+    Setting.plugin_redmine_tg_chat = { 'bot_username' => 'efa_redmine_tg_chat' }
+    client = Minitest::Mock.new
+    client.expect :get_me, { 'username' => 'efa_redmine_tg_bot' }, []
+
+    with_topic_lookup do
+      RedmineTgChat::TelegramClient.stub(:new, client) do
+        RedmineTgChat::InboundHandler.process_update(message('/start_conversation@unrelated_other_bot', 'message_id' => 810))
+      end
+    end
+
+    assert_not @topic.conversation_active?
+    assert_equal 0, @issue.journal_count
     client.verify
   end
 

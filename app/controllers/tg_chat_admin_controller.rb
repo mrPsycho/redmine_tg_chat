@@ -26,6 +26,7 @@ class TgChatAdminController < ApplicationController
     Setting.plugin_redmine_tg_chat = settings
     secret = RedmineTgChat::Configuration.ensure_webhook_secret!
     client = RedmineTgChat::TelegramClient.new
+    RedmineTgChat::Configuration.sync_bot_username!(client)
     client.set_webhook(url: RedmineTgChat::Configuration.effective_webhook_url,
                        secret_token: secret)
     commands = [
@@ -50,6 +51,7 @@ class TgChatAdminController < ApplicationController
     Setting.plugin_redmine_tg_chat = settings
 
     client = RedmineTgChat::TelegramClient.new
+    RedmineTgChat::Configuration.sync_bot_username!(client)
     client.delete_webhook(drop_pending_updates: false)
     commands = [
       { command: 'start_conversation', description: 'Start conversation mode' },

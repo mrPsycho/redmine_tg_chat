@@ -67,7 +67,7 @@ module RedmineTgChat
         command = command_match[1].downcase
         suffix = command_match[2]
         args = command_match[3]
-        return if suffix.present? && bot_username.present? && !suffix.casecmp?(bot_username)
+        return unless matches_bot_username?(suffix)
 
         case command
         when 'start_conversation'
@@ -307,8 +307,41 @@ module RedmineTgChat
       Rails.logger.warn("[redmine_tg_chat] Telegram reply failed (#{e.error_code}): #{e.description}")
     end
 
+    def matches_bot_username?(suffix)
+      return true if suffix.blank?
+
+      actual = bot_username
+      if actual.present?
+        return true if suffix.casecmp?(actual)
+      end
+
+      now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      last_refresh = (@bot_username_refreshes || {})[suffix.downcase]
+      if last_refresh && now - last_refresh < 60
+        return actual.present? ? suffix.casecmp?(actual) : true
+      end
+
+      (@bot_username_refreshes ||= {})[suffix.downcase] = now
+      client = TelegramClient.new
+      refreshed = refresh_bot_username(client)
+      return true if actual.blank? && refreshed.blank?
+
+      suffix.casecmp?(refreshed)
+    rescue StandardError => e
+      Rails.logger.warn("[redmine_tg_chat] bot username refresh failed: #{TelegramClient.safe_error_message(e)}")
+      actual.blank?
+    end
+
+    def refresh_bot_username(client = TelegramClient.new)
+      me = client.get_me
+      username = me['username'] || me[:username]
+      Configuration.update_bot_username!(username)
+    rescue TelegramClient::ApiError, StandardError
+      nil
+    end
+
     def bot_username
-      Configuration.setting(:bot_username).to_s.delete_prefix('@')
+      Configuration.bot_username
     end
 
     def default_filename(kind, message)

@@ -119,6 +119,10 @@ module RedmineTgChat
       api_request('deleteWebhook', drop_pending_updates: drop_pending_updates)
     end
 
+    def get_webhook_info
+      call('getWebhookInfo', {})
+    end
+
     def get_updates(offset: nil, timeout: 10, allowed_updates: ['message'])
       params = { timeout: timeout, allowed_updates: Array(allowed_updates) }
       params[:offset] = offset if offset
@@ -130,6 +134,10 @@ module RedmineTgChat
     end
 
     private
+
+    def call(method_name, params = nil, read_timeout: nil, **kwargs)
+      api_request(method_name, params, read_timeout: read_timeout, **kwargs)
+    end
 
     def api_request(method_name, params = nil, read_timeout: nil, **kwargs)
       params = (params || {}).merge(kwargs)

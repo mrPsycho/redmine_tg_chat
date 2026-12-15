@@ -50,8 +50,13 @@ module RedmineTgChat
     def acquire_lock!
       FileUtils.mkdir_p(lock_path.dirname)
       @lock_file = File.open(lock_path, File::WRONLY | File::CREAT, 0o600)
-      @lock_file.flock(File::LOCK_EX | File::LOCK_NB)
-      true
+      if @lock_file.flock(File::LOCK_EX | File::LOCK_NB)
+        true
+      else
+        @lock_file.close
+        @lock_file = nil
+        false
+      end
     rescue Errno::EACCES, Errno::EAGAIN
       @lock_file&.close
       @lock_file = nil
@@ -72,6 +77,7 @@ module RedmineTgChat
       return if @activated
 
       client.delete_webhook(drop_pending_updates: false)
+      Configuration.sync_bot_username!(client)
       client.set_my_commands(bot_commands)
       @activated = true
     rescue TelegramClient::ApiError => e

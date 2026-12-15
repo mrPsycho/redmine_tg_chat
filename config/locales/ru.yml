@@ -17,7 +17,8 @@ ru:
   label_redmine_tg_chat_webhook_secret_auto: Генерируется при регистрации вебхука
   label_redmine_tg_chat_bot_username: Имя пользователя бота
   label_redmine_tg_chat_fallback_user: Резервный пользователь telegram_bot в Redmine
-  label_redmine_tg_chat_default_conversation: Режим разговора по умолчанию для новых тем
+  label_redmine_tg_chat_default_conversation: Копировать все сообщения из Telegram автоматически (без /start_conversation)
+  text_redmine_tg_chat_default_conversation_hint: Оставьте выключенным, чтобы в задачу попадали только сообщения между /start_conversation и /stop_conversation.
   label_redmine_tg_chat_receive_mode: Режим получения обновлений
   option_redmine_tg_chat_receive_polling: Опрос (через прокси / исходящее соединение)
   option_redmine_tg_chat_receive_webhook: Вебхук (входящий HTTPS)
