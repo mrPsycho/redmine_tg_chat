@@ -1,4 +1,16 @@
 namespace :redmine_tg_chat do
+  desc 'Ensure at least three healthy Telegram proxies are active'
+  task ensure_working_proxy: :environment do
+    next unless RedmineTgChat::Configuration.proxy_rotation_enabled?
+
+    rotator = RedmineTgChat::ProxyRotator.new
+    winner = rotator.find_working_proxy!(force_rotate: false)
+    abort rotator.last_scan_error || 'No working proxy found' unless winner
+
+    entry = winner.respond_to?(:proxy_url) ? winner : TgChatProxyEntry.find_by(proxy_url: winner.to_s)
+    puts "Active proxy pool: #{TgChatProxyEntry.active_entries.count}; selected=#{RedmineTgChat::Socks5HTTP.mask_proxy_url(entry&.proxy_url || winner.to_s)}"
+  end
+
   desc 'Poll Telegram updates for local/dev deployments'
   task poll: :environment do
     offset = ENV['OFFSET'].presence&.to_i

@@ -308,6 +308,50 @@ class ProxyRotatorTest < ActiveSupport::TestCase
     end
   end
 
+  def test_stale_active_proxy_is_revalidated_and_refreshes_lists
+    rotator = RedmineTgChat::ProxyRotator.new
+    stale = TgChatProxyEntry.create!(proxy_url: 'socks5h://1.2.3.4:1080',
+                                     status: 'active', position: 1)
+    stale.update_columns(updated_at: 30.minutes.ago)
+    refreshed = false
+
+    rotator.stub(:refresh_lists!, -> {
+      refreshed = true
+      { fetched_sources: 1, added: 0, candidate_count: 1, errors: [] }
+    }) do
+      rotator.stub(:probe_batch, [ { success: true, elapsed: 0.1, duration_ms: 100, error: nil } ]) do
+        winner = rotator.find_working_proxy!(force_rotate: false)
+        assert_equal stale.proxy_url, winner.proxy_url
+        assert refreshed
+        assert_equal 'active', stale.reload.status
+      end
+    end
+  end
+
+  def test_rotation_enabled_does_not_expose_saved_fallback_as_active
+    TgChatProxyEntry.delete_all
+    RedmineTgChat::Configuration.stub(:proxy_rotation_enabled?, true) do
+      RedmineTgChat::Configuration.stub(:setting, lambda { |key|
+        key == :proxy_url ? 'http://127.0.0.1:8080' : nil
+      }) do
+        assert_nil RedmineTgChat::Configuration.proxy_url
+        assert_nil RedmineTgChat::Configuration.active_proxy_url
+      end
+    end
+  end
+
+  def test_low_active_pool_enqueues_only_when_scan_is_not_running
+    active = TgChatProxyEntry.create!(proxy_url: 'socks5h://1.2.3.4:1080',
+                                      status: 'active', position: 1)
+    active.update_columns(updated_at: Time.current)
+    rotator = RedmineTgChat::ProxyRotator.new
+
+    rotator.stub(:find_working_proxy!, active) do
+      rotator.send(:enqueue_replenishment_scan_if_needed)
+      assert_equal 1, TgChatProxyScan.where(status: 'running').count
+    end
+  end
+
   def test_manual_static_proxy_remains_available_when_rotation_disabled
     RedmineTgChat::Configuration.stub(:proxy_rotation_enabled?, false) do
       RedmineTgChat::Configuration.stub(:setting, lambda { |key|

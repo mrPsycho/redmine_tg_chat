@@ -199,9 +199,14 @@ module RedmineTgChat
     def execute_with_rotation
       raise ArgumentError, 'A proxy rotation block is required' unless block_given?
       attempted = []
+      ensure_working_proxy_pool_before_request!
 
       loop do
         proxy_url = checkout_next_working_proxy!(exclude: attempted)
+        unless proxy_url
+          ensure_working_proxy_pool_before_request!(force_refresh: true)
+          proxy_url = checkout_next_working_proxy!(exclude: attempted)
+        end
         raise TelegramClient::ApiError.new(0, 'No working proxy found in rotation pool') unless proxy_url
 
         attempted << proxy_url
@@ -214,10 +219,48 @@ module RedmineTgChat
             raise
           end
           mark_proxy_failed(proxy_url, e)
+          if TgChatProxyEntry.table_exists? &&
+             (TgChatProxyEntry.active_entries.count.zero? ||
+              TgChatProxyEntry.maximum(:updated_at).nil? ||
+              TgChatProxyEntry.maximum(:updated_at) < 15.minutes.ago)
+            ensure_working_proxy_pool_before_request!(force_refresh: true)
+          end
           next if attempted.length < 5
           raise TelegramClient::ApiError.new(0, "Proxy transport failed: #{safe_error_text(e)}")
         end
       end
+    end
+
+    def ensure_working_proxy_pool_before_request!(force_refresh: false)
+      return unless TgChatProxyEntry.table_exists?
+      active_count = TgChatProxyEntry.active_entries.count
+      newest_check = TgChatProxyEntry.active_entries.maximum(:updated_at)
+      stale = newest_check.blank? || newest_check < 15.minutes.ago
+
+      if force_refresh || active_count.zero? || stale || active_count < 2
+        find_working_proxy!(force_rotate: false)
+      end
+      enqueue_replenishment_scan_if_needed
+    rescue StandardError => e
+      @last_scan_error = safe_error_text(e)
+    end
+
+    def enqueue_replenishment_scan_if_needed
+      return unless defined?(TgChatFindProxyJob) && defined?(TgChatProxyScan)
+      return unless TgChatProxyEntry.table_exists? && TgChatProxyScan.table_exists?
+
+      active_count = TgChatProxyEntry.active_entries.count
+      newest_check = TgChatProxyEntry.active_entries.maximum(:updated_at)
+      return if active_count >= 3 && newest_check.present? && newest_check >= 15.minutes.ago
+
+      running = TgChatProxyScan.where(status: 'running').order(created_at: :desc, id: :desc).first
+      return if running && (!running.stale_running?)
+
+      scan = running&.stale_running? ? (running.expire_if_stale!; TgChatProxyScan.create!(status: 'running', max_candidates: proxy_max_candidates, started_at: Time.current, processed_log: '[]')) :
+                                       TgChatProxyScan.create!(status: 'running', max_candidates: proxy_max_candidates, started_at: Time.current, processed_log: '[]')
+      TgChatFindProxyJob.perform_later(scan.id)
+    rescue StandardError
+      nil
     end
 
     def checkout_next_working_proxy!(exclude: [])
@@ -320,7 +363,16 @@ module RedmineTgChat
       end
 
       stale = 15.minutes.ago
+      stale_active_found = false
+      TgChatProxyEntry.active_entries.find_each do |entry|
+        if entry.updated_at.blank? || entry.updated_at < stale
+          stale_active_found = true
+          entry.update_columns(status: 'unchecked', updated_at: Time.current)
+        end
+      end
       if TgChatProxyEntry.maximum(:updated_at).present? && TgChatProxyEntry.maximum(:updated_at) < stale
+        refresh_result = refresh_lists!
+      elsif stale_active_found
         refresh_result = refresh_lists!
       end
 

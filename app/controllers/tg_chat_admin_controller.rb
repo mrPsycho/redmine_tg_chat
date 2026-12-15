@@ -94,10 +94,15 @@ class TgChatAdminController < ApplicationController
 
       active_entry = TgChatProxyEntry.active_entry if TgChatProxyEntry.table_exists?
       stats = TgChatProxyEntry.table_exists? ? TgChatProxyEntry.stats : nil
+      if RedmineTgChat::Configuration.proxy_rotation_enabled? &&
+         (active_entry.nil? || stats[:active].to_i.zero?)
+        ensure_background_proxy_scan
+      end
 
       render json: {
         scan: scan&.as_status_json,
-        active_proxy: RedmineTgChat::Configuration.masked_proxy_url,
+        active_proxy: RedmineTgChat::Configuration.active_proxy_url.present? ?
+                        RedmineTgChat::Socks5HTTP.mask_proxy_url(RedmineTgChat::Configuration.active_proxy_url) : nil,
         active_since: active_entry&.last_succeeded_at&.iso8601,
         stats: stats
       }
@@ -118,7 +123,8 @@ class TgChatAdminController < ApplicationController
                    end
     {
       scan: scan&.as_status_json,
-      active_proxy: RedmineTgChat::Configuration.masked_proxy_url,
+      active_proxy: RedmineTgChat::Configuration.active_proxy_url.present? ?
+                      RedmineTgChat::Socks5HTTP.mask_proxy_url(RedmineTgChat::Configuration.active_proxy_url) : nil,
       active_since: active_since,
       stats: (TgChatProxyEntry.stats if TgChatProxyEntry.table_exists?)
     }
@@ -198,6 +204,18 @@ class TgChatAdminController < ApplicationController
     else
       RedmineTgChat::InMemoryProxyScanStore.latest
     end
+  end
+
+  def ensure_background_proxy_scan
+    return unless TgChatProxyScan.table_exists?
+    running = TgChatProxyScan.where(status: 'running').order(created_at: :desc, id: :desc).first
+    return if running && !running.stale_running?
+
+    running.expire_if_stale! if running&.stale_running?
+    scan = active_or_create_proxy_scan(RedmineTgChat::Configuration.proxy_max_candidates_per_scan)
+    TgChatFindProxyJob.perform_later(scan.id)
+  rescue StandardError
+    nil
   end
 
   def mark_proxy_scan_failed(scan, message)

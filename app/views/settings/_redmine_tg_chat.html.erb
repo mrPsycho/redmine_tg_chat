@@ -93,7 +93,7 @@
     <% active_entry = TgChatProxyEntry.active_entry %>
     <p>
       <label><%= l(:label_redmine_tg_chat_active_proxy) %></label>
-      <code id="tg-chat-active-proxy"><%= h(RedmineTgChat::Configuration.masked_proxy_url || l(:label_redmine_tg_chat_no_active_proxy)) %></code>
+      <code id="tg-chat-active-proxy"><%= h(active_entry ? RedmineTgChat::Socks5HTTP.mask_proxy_url(active_entry.proxy_url) : l(:label_redmine_tg_chat_no_active_proxy)) %></code>
       <% if active_entry&.last_succeeded_at %>
         <span class="info">
           <%= l(:label_redmine_tg_chat_last_succeeded) %>: <%= format_time(active_entry.last_succeeded_at) %>
@@ -125,6 +125,8 @@
        data-found="<%= h(l(:text_redmine_tg_chat_proxy_scan_found)) %>"
        data-failed="<%= h(l(:text_redmine_tg_chat_proxy_scan_failed)) %>"
        data-no-active="<%= h(l(:label_redmine_tg_chat_no_active_proxy)) %>"
+       data-rotation-enabled="<%= h(RedmineTgChat::Configuration.proxy_rotation_enabled? ? 'true' : 'false') %>"
+       data-active-count="<%= h((TgChatProxyEntry.stats[:active] rescue 0).to_s) %>"
        data-pool-template="<%= h(l(:text_redmine_tg_chat_proxy_pool_counts, total: '%{total}', unchecked: '%{unchecked}', failed: '%{failed}', active: '%{active}')) %>">
     <p id="tg-chat-proxy-scan-status"><%= l(:text_redmine_tg_chat_proxy_scan_idle) %></p>
     <div id="tg-chat-proxy-scan-log" style="max-height:220px; overflow-y:auto; font-family:monospace; white-space:pre-wrap;"></div>
@@ -259,6 +261,29 @@
 
       <% if initial_scan&.status == 'running' %>
       poll(<%= initial_scan.id %>);
+      <% else %>
+      if (panel.dataset.rotationEnabled === 'true' &&
+          parseInt(panel.dataset.activeCount || '0', 10) === 0) {
+        var csrf = document.querySelector('meta[name="csrf-token"]') ||
+                   document.querySelector('input[name="authenticity_token"]');
+        fetch(panel.dataset.startUrl, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+            'X-CSRF-Token': csrf ? (csrf.content || csrf.value || '') : ''
+          },
+          body: JSON.stringify({ settings: {} })
+        }).then(parseResponse)
+          .then(function (payload) {
+            updatePayload(payload);
+            poll(payload.scan ? payload.scan.id : null);
+          })
+          .catch(function (error) {
+            statusLine.textContent = panel.dataset.failed + ': ' + error.message;
+          });
+      }
       <% end %>
     })();
   </script>
