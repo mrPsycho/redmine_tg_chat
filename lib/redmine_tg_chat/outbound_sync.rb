@@ -39,6 +39,10 @@ module RedmineTgChat
       end
       nil
     rescue TelegramClient::ApiError => e
+      if e.error_code.to_i == 400 &&
+         e.description.to_s.include?('file must be non-empty')
+        raise TelegramClient::ApiError.new(400, e.description, retryable: true)
+      end
       raise if e.retryable?
       if e.error_code.to_i == 400 && e.description.to_s.include?('not enough rights')
         Rails.logger.error(
@@ -104,6 +108,10 @@ module RedmineTgChat
         end
       end
     rescue TelegramClient::ApiError => e
+      if e.error_code.to_i == 400 &&
+         e.description.to_s.include?('file must be non-empty')
+        raise TelegramClient::ApiError.new(400, e.description, retryable: true)
+      end
       raise if e.retryable?
       Rails.logger.warn("[redmine_tg_chat] outbound journal sync failed (#{e.error_code}): #{e.description}")
       nil
@@ -114,6 +122,17 @@ module RedmineTgChat
     def send_attachment(client, topic, attachment, journal: nil)
       path = attachment.diskfile
       return unless path && File.file?(path)
+      disk_size = begin
+        File.size(path)
+      rescue StandardError
+        attachment.filesize.to_i
+      end
+      if disk_size.zero?
+        Rails.logger.warn(
+          "[redmine_tg_chat] skipped zero-byte attachment #{attachment&.id} for issue #{topic.issue.id}"
+        )
+        return
+      end
       delivered = TgChatSyncedMessage.exists?(issue_id: topic.issue.id, journal_id: journal&.id,
                                               attachment_id: attachment.id,
                                               direction: 'redmine_to_telegram')
@@ -134,6 +153,10 @@ module RedmineTgChat
                      attachment: attachment, direction: 'redmine_to_telegram',
                      telegram_message_id: result['message_id'])
     rescue TelegramClient::ApiError => e
+      if e.error_code.to_i == 400 &&
+         e.description.to_s.include?('file must be non-empty')
+        raise TelegramClient::ApiError.new(400, e.description, retryable: true)
+      end
       raise if e.retryable?
       Rails.logger.warn("[redmine_tg_chat] attachment sync failed for attachment #{attachment&.id} (#{e.error_code}): #{e.description}")
       nil

@@ -138,6 +138,10 @@ module RedmineTgChat
 
     def multipart_request(method_name, field_name, file_path, filename, content_type, fields)
       raise ApiError.new(401, 'Bot token is not configured') if @bot_token.blank?
+      raise ArgumentError, 'Attachment file is missing' unless File.file?(file_path)
+
+      file_size = File.size(file_path)
+      raise ArgumentError, 'Attachment file is empty' if file_size.zero?
 
       uri = URI("#{@api_base_url}/bot#{@bot_token}/#{method_name}")
       boundary = "----RedmineTgChat#{SecureRandom.hex(16)}"
@@ -155,15 +159,18 @@ module RedmineTgChat
       body << "--#{boundary}\r\n"
       body << "Content-Disposition: form-data; name=\"#{field_name}\"; filename=\"#{escape_filename(filename)}\"\r\n"
       body << "Content-Type: #{content_type.presence || 'application/octet-stream'}\r\n\r\n"
-      body.b << File.binread(file_path)
+      body << File.binread(file_path).b
       body << "\r\n--#{boundary}--\r\n"
-      request.body = body
+      # Cache the complete multipart body and reset it for every proxy attempt.
+      # Net::HTTP must receive the same bytes if ProxyRotator switches proxies.
+      request.body = body.b.dup
       parse_response(perform_http(uri, request))
     end
 
     def perform_http(uri, request)
       execute_http(uri) do |active_uri|
         http = build_http(active_uri)
+        request.body = request.body.b.dup if request.respond_to?(:body) && request.body
         http.request(request)
       end
     rescue Net::OpenTimeout, Net::ReadTimeout, Errno::ECONNREFUSED, Errno::ECONNRESET,
@@ -194,7 +201,9 @@ module RedmineTgChat
       unless payload.is_a?(Hash)
         raise ApiError.new(0, 'Invalid JSON/HTML proxy response', retryable: true)
       end
-      unless payload.key?('ok')
+      unless payload.key?('ok') &&
+             (payload['ok'] == true ||
+              (payload['ok'] == false && payload['description'].is_a?(String)))
         raise ApiError.new(0, 'Invalid JSON/HTML proxy response', retryable: true)
       end
       unless payload['ok']
