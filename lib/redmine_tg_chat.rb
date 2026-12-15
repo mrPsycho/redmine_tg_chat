@@ -11,22 +11,41 @@ require_relative 'redmine_tg_chat/formatter'
 require_relative 'redmine_tg_chat/outbound_sync'
 require_relative 'redmine_tg_chat/inbound_handler'
 require_relative 'redmine_tg_chat/in_memory_proxy_scan_store'
+require_relative 'redmine_tg_chat/background_poller'
 
 module RedmineTgChat
   @proxy_keeper_mutex = Mutex.new
   @proxy_keeper_pid = nil
+  @background_poller_mutex = Mutex.new
+  @background_poller_pid = nil
 
   class << self
     def web_server_process?
-      return false unless ENV['RAILS_ENV'].to_s == 'production'
-      return false if ENV['RAILS_ENV'] == 'test'
+      return false if Rails.respond_to?(:env) && Rails.env.test?
       return false if defined?(Rails::Console)
+      return false if File.basename($0).downcase == 'rake'
+      return false if $PROGRAM_NAME.to_s =~ /\brake\b/
 
       program = File.basename($PROGRAM_NAME).downcase
       return false if %w[rake rails rspec ruby].include?(program)
       return false if ARGV.include?('runner') || ARGV.include?('console')
 
       defined?(Puma::Const) || defined?(PhusionPassenger) || defined?(Rails::Server)
+    end
+
+    def ensure_background_poller_started
+      return unless web_server_process?
+
+      pid = Process.pid
+      @background_poller_mutex.synchronize do
+        return if @background_poller_pid == pid
+        @background_poller_pid = pid
+      end
+
+      Thread.new do
+        sleep 5
+        BackgroundPoller.new.run
+      end
     end
 
     def ensure_proxy_keeper_started

@@ -18,7 +18,7 @@ namespace :redmine_tg_chat do
 
     puts 'Polling Telegram updates (Ctrl+C to stop)...'
     loop do
-      updates = client.get_updates(offset: offset, timeout: 25, allowed_updates: ['message'])
+      updates = client.get_updates(offset: offset, timeout: 10, allowed_updates: ['message'])
       Array(updates).each do |update|
         begin
           RedmineTgChat::InboundHandler.process_update(update)

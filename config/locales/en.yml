@@ -18,6 +18,10 @@ en:
   label_redmine_tg_chat_bot_username: Bot Username
   label_redmine_tg_chat_fallback_user: Fallback telegram_bot Redmine User
   label_redmine_tg_chat_default_conversation: Default conversation mode for new topics
+  label_redmine_tg_chat_receive_mode: Receive mode
+  option_redmine_tg_chat_receive_polling: Polling (via proxy / outbound)
+  option_redmine_tg_chat_receive_webhook: Webhook (inbound HTTPS)
+  label_redmine_tg_chat_enable_polling: Enable Built-in Polling
   label_redmine_tg_chat_test_connection: Test Connection
   label_redmine_tg_chat_set_webhook: Register Webhook & Bot Commands
   label_redmine_tg_chat_delete_webhook: Delete Webhook
@@ -56,6 +60,7 @@ en:
 
   notice_redmine_tg_chat_test_connection_success: "Telegram connection successful for @%{username}."
   notice_redmine_tg_chat_webhook_set: Webhook and Telegram bot commands were registered successfully.
+  notice_redmine_tg_chat_polling_enabled: Built-in Telegram polling was enabled.
   notice_redmine_tg_chat_webhook_deleted: Telegram webhook was deleted successfully.
   notice_redmine_tg_chat_bot_user_ready: "The fallback Telegram user '%{login}' is ready."
   notice_redmine_tg_chat_project_settings_saved: Telegram Chat project settings were saved.
@@ -70,6 +75,7 @@ en:
   error_redmine_tg_chat_test_connection: Telegram connection failed; no bot username was returned.
   error_redmine_tg_chat_test_connection_detail: "Telegram connection failed: %{message}"
   error_redmine_tg_chat_webhook_set: "Webhook registration failed: %{message}"
+  error_redmine_tg_chat_polling_enabled: "Could not enable Telegram polling: %{message}"
   error_redmine_tg_chat_webhook_deleted: "Webhook deletion failed: %{message}"
   error_redmine_tg_chat_bot_user_ready: "Could not create or link the fallback bot user: %{message}"
   error_redmine_tg_chat_project_settings_saved: "Could not save Telegram Chat project settings: %{message}"

@@ -36,9 +36,10 @@ module RedmineTgChat
           settings[encrypted_key] = ''
         elsif plaintext
           settings[encrypted_key] = RedmineTgChat::SecretStore.encrypt(plaintext)
+        elsif settings.key?(encrypted_key) && settings[encrypted_key].present?
+          settings[encrypted_key] = settings[encrypted_key]
         else
-          previous = existing[encrypted_key]
-          settings[encrypted_key] = previous.present? ? previous : ''
+          settings[encrypted_key] = existing[encrypted_key].to_s
         end
       end
 

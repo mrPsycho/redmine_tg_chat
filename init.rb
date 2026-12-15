@@ -17,7 +17,8 @@ Redmine::Plugin.register :redmine_tg_chat do
     'proxy_list_urls' => "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt\nhttps://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/socks5/data.txt\nhttps://raw.githubusercontent.com/vakhov/fresh-proxy-list/master/socks5.txt",
     'proxy_probe_timeout' => '4',
     'proxy_max_candidates_per_scan' => '40',
-    'default_conversation_active' => '0'
+    'default_conversation_active' => '0',
+    'receive_mode' => 'polling'
   }, partial: 'settings/redmine_tg_chat'
 
   project_module :redmine_tg_chat do
@@ -41,8 +42,12 @@ end
 
 Rails.application.config.after_initialize do
   RedmineTgChat.ensure_proxy_keeper_started
+  RedmineTgChat.ensure_background_poller_started
 end
 
 ActiveSupport.on_load(:action_controller) do
-  after_action { RedmineTgChat.ensure_proxy_keeper_started }
+  after_action do
+    RedmineTgChat.ensure_proxy_keeper_started
+    RedmineTgChat.ensure_background_poller_started
+  end
 end

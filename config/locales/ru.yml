@@ -18,6 +18,10 @@ ru:
   label_redmine_tg_chat_bot_username: Имя пользователя бота
   label_redmine_tg_chat_fallback_user: Резервный пользователь telegram_bot в Redmine
   label_redmine_tg_chat_default_conversation: Режим разговора по умолчанию для новых тем
+  label_redmine_tg_chat_receive_mode: Режим получения обновлений
+  option_redmine_tg_chat_receive_polling: Опрос (через прокси / исходящее соединение)
+  option_redmine_tg_chat_receive_webhook: Вебхук (входящий HTTPS)
+  label_redmine_tg_chat_enable_polling: Включить встроенный опрос
   label_redmine_tg_chat_test_connection: Проверить подключение
   label_redmine_tg_chat_set_webhook: Зарегистрировать вебхук и команды бота
   label_redmine_tg_chat_delete_webhook: Удалить вебхук
@@ -56,6 +60,7 @@ ru:
 
   notice_redmine_tg_chat_test_connection_success: "Подключение к Telegram успешно для @%{username}."
   notice_redmine_tg_chat_webhook_set: Вебхук и команды Telegram-бота успешно зарегистрированы.
+  notice_redmine_tg_chat_polling_enabled: Встроенный опрос Telegram включён.
   notice_redmine_tg_chat_webhook_deleted: Вебхук Telegram успешно удалён.
   notice_redmine_tg_chat_bot_user_ready: "Резервный пользователь Telegram '%{login}' готов."
   notice_redmine_tg_chat_project_settings_saved: Настройки Telegram-чата проекта сохранены.
@@ -70,6 +75,7 @@ ru:
   error_redmine_tg_chat_test_connection: "Не удалось подключиться к Telegram: имя пользователя бота не получено."
   error_redmine_tg_chat_test_connection_detail: "Не удалось подключиться к Telegram: %{message}"
   error_redmine_tg_chat_webhook_set: "Не удалось зарегистрировать вебхук: %{message}"
+  error_redmine_tg_chat_polling_enabled: "Не удалось включить опрос Telegram: %{message}"
   error_redmine_tg_chat_webhook_deleted: "Не удалось удалить вебхук: %{message}"
   error_redmine_tg_chat_bot_user_ready: "Не удалось создать или связать резервного пользователя бота: %{message}"
   error_redmine_tg_chat_project_settings_saved: "Не удалось сохранить настройки Telegram-чата проекта: %{message}"

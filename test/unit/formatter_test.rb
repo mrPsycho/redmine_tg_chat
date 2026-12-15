@@ -7,7 +7,18 @@ class FormatterTest < ActiveSupport::TestCase
   def test_topic_title_is_ticket_subject_truncated_to_128_characters
     issue = IssueStruct.new(id: 42, subject: 'x' * 140)
 
-    assert_equal 'x' * 128, RedmineTgChat::Formatter.topic_title(issue)
+    assert_equal "42: #{'x' * 124}", RedmineTgChat::Formatter.topic_title(issue)
+  end
+
+  def test_topic_title_uses_project_identifier_and_preserves_blank_subject_space
+    issue = IssueStruct.new(id: 5202, subject: "  \n\t", project: Struct.new(:identifier).new('tp'))
+    assert_equal 'tp/5202: ', RedmineTgChat::Formatter.topic_title(issue)
+
+    issue.subject = '  ewewew  '
+    assert_equal 'tp/5202: ewewew', RedmineTgChat::Formatter.topic_title(issue)
+
+    issue.subject = "line one\nline\ttwo"
+    assert_equal "tp/5202: line one line\ttwo", RedmineTgChat::Formatter.topic_title(issue)
   end
 
   def test_issue_message_escapes_html_and_includes_metadata_and_link

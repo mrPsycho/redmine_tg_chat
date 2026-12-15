@@ -5,7 +5,18 @@ module RedmineTgChat
     module_function
 
     def topic_title(issue)
-      issue.subject.to_s.strip.slice(0, 128).presence || "Issue ##{issue.id}"
+      subject = issue.subject.to_s.gsub(/[\r\n]+/, ' ').strip
+      project_identifier = begin
+        issue.project&.identifier.to_s.strip
+      rescue StandardError
+        ''
+      end
+      title = if project_identifier.present?
+                "#{project_identifier}/#{issue.id}: #{subject}"
+              else
+                "#{issue.id}: #{subject}"
+              end
+      title.slice(0, 128)
     end
 
     def issue_url(issue)

@@ -21,6 +21,9 @@ class TgChatAdminController < ApplicationController
   end
 
   def set_webhook
+    settings = RedmineTgChat::Configuration.settings.to_h.deep_dup
+    settings['receive_mode'] = 'webhook'
+    Setting.plugin_redmine_tg_chat = settings
     secret = RedmineTgChat::Configuration.ensure_webhook_secret!
     client = RedmineTgChat::TelegramClient.new
     client.set_webhook(url: RedmineTgChat::Configuration.effective_webhook_url,
@@ -36,6 +39,30 @@ class TgChatAdminController < ApplicationController
     flash[:notice] = l(:notice_redmine_tg_chat_webhook_set)
   rescue RedmineTgChat::TelegramClient::ApiError, StandardError => e
     flash[:error] = l(:error_redmine_tg_chat_webhook_set,
+                       message: RedmineTgChat::TelegramClient.safe_error_message(e))
+  ensure
+    redirect_to plugin_settings_path(:redmine_tg_chat)
+  end
+
+  def enable_polling
+    settings = RedmineTgChat::Configuration.settings.to_h.deep_dup
+    settings['receive_mode'] = 'polling'
+    Setting.plugin_redmine_tg_chat = settings
+
+    client = RedmineTgChat::TelegramClient.new
+    client.delete_webhook(drop_pending_updates: false)
+    commands = [
+      { command: 'start_conversation', description: 'Start conversation mode' },
+      { command: 'stop_conversation', description: 'Stop conversation mode' },
+      { command: 'status', description: 'View or change issue status' },
+      { command: 'watch', description: 'Watch the issue' },
+      { command: 'help', description: 'Show available commands' }
+    ]
+    client.set_my_commands(commands)
+    RedmineTgChat.ensure_background_poller_started
+    flash[:notice] = l(:notice_redmine_tg_chat_polling_enabled)
+  rescue RedmineTgChat::TelegramClient::ApiError, StandardError => e
+    flash[:error] = l(:error_redmine_tg_chat_polling_enabled,
                        message: RedmineTgChat::TelegramClient.safe_error_message(e))
   ensure
     redirect_to plugin_settings_path(:redmine_tg_chat)
