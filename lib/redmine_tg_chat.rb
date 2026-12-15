@@ -13,6 +13,59 @@ require_relative 'redmine_tg_chat/inbound_handler'
 require_relative 'redmine_tg_chat/in_memory_proxy_scan_store'
 
 module RedmineTgChat
+  @proxy_keeper_mutex = Mutex.new
+  @proxy_keeper_pid = nil
+
+  class << self
+    def web_server_process?
+      return false unless ENV['RAILS_ENV'].to_s == 'production'
+      return false if ENV['RAILS_ENV'] == 'test'
+      return false if defined?(Rails::Console)
+
+      program = File.basename($PROGRAM_NAME).downcase
+      return false if %w[rake rails rspec ruby].include?(program)
+      return false if ARGV.include?('runner') || ARGV.include?('console')
+
+      defined?(Puma::Const) || defined?(PhusionPassenger) || defined?(Rails::Server)
+    end
+
+    def ensure_proxy_keeper_started
+      return unless web_server_process?
+
+      pid = Process.pid
+      @proxy_keeper_mutex.synchronize do
+        return if @proxy_keeper_pid == pid
+        @proxy_keeper_pid = pid
+      end
+
+      Thread.new do
+        sleep 60
+        loop do
+          begin
+            Rails.application.executor.wrap do
+              if Configuration.proxy_rotation_enabled? &&
+                 TgChatProxyEntry.table_exists?
+                active_count = TgChatProxyEntry.active_entries.count
+                newest = TgChatProxyEntry.active_entries.maximum(:updated_at)
+                stale = newest.blank? || newest < 15.minutes.ago
+                if active_count < 3 || stale
+                  ProxyRotator.new.find_working_proxy!(force_rotate: false)
+                end
+              end
+            end
+          rescue StandardError => e
+            Rails.logger.warn(
+              "[redmine_tg_chat] proxy keeper check failed: " \
+              "#{TelegramClient.safe_error_message(e)}"
+            )
+          ensure
+            sleep 900
+          end
+        end
+      end
+    end
+  end
+
   def self.apply_patches!
     require_relative 'redmine_tg_chat/patches/issue_patch'
     require_relative 'redmine_tg_chat/patches/journal_patch'

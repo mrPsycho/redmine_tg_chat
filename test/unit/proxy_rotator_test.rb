@@ -361,4 +361,24 @@ class ProxyRotatorTest < ActiveSupport::TestCase
       end
     end
   end
+
+  def test_proxy_keeper_is_not_started_in_non_web_test_process
+    assert_not RedmineTgChat.web_server_process?
+
+    Thread.stub(:new, ->(*_args) { flunk 'keeper thread must not start in tests' }) do
+      RedmineTgChat.ensure_proxy_keeper_started
+    end
+  end
+
+  def test_proxy_keeper_tracks_pid_instead_of_environment
+    RedmineTgChat.instance_variable_set(:@proxy_keeper_pid, 1234)
+    RedmineTgChat.stub(:web_server_process?, true) do
+      Process.stub(:pid, 5678) do
+        Thread.stub(:new, ->(*) { Object.new }) do
+          RedmineTgChat.ensure_proxy_keeper_started
+        end
+      end
+    end
+    assert_equal 5678, RedmineTgChat.instance_variable_get(:@proxy_keeper_pid)
+  end
 end

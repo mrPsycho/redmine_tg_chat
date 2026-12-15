@@ -39,32 +39,10 @@ Rails.configuration.to_prepare do
   RedmineTgChat.apply_patches!
 end
 
-# Redmine 6/Rails 7.2 emits this warning unless Rails 8 time semantics are opted in.
-# It is a core Rails compatibility setting, not Redmine TG Chat time formatting.
-ActiveSupport.to_time_preserves_timezone = true if ActiveSupport.respond_to?(:to_time_preserves_timezone=)
+Rails.application.config.after_initialize do
+  RedmineTgChat.ensure_proxy_keeper_started
+end
 
-if Rails.env.production? && !ENV['REDMINE_TG_CHAT_KEEPER_STARTED']
-  ENV['REDMINE_TG_CHAT_KEEPER_STARTED'] = '1'
-  Thread.new do
-    sleep 60
-    loop do
-      begin
-        Rails.application.executor.wrap do
-          if RedmineTgChat::Configuration.proxy_rotation_enabled? &&
-             TgChatProxyEntry.table_exists?
-            active_count = TgChatProxyEntry.active_entries.count
-            newest = TgChatProxyEntry.active_entries.maximum(:updated_at)
-            stale = newest.blank? || newest < 15.minutes.ago
-            if active_count < 3 || stale
-              RedmineTgChat::ProxyRotator.new.find_working_proxy!(force_rotate: false)
-            end
-          end
-        end
-      rescue StandardError => e
-        Rails.logger.warn("[redmine_tg_chat] proxy keeper check failed: #{RedmineTgChat::TelegramClient.safe_error_message(e)}")
-      ensure
-        sleep 900
-      end
-    end
-  end
+ActiveSupport.on_load(:action_controller) do
+  after_action { RedmineTgChat.ensure_proxy_keeper_started }
 end
