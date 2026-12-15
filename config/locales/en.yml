@@ -17,7 +17,8 @@ en:
   label_redmine_tg_chat_webhook_secret_auto: Auto-generated on Set Webhook
   label_redmine_tg_chat_bot_username: Bot Username
   label_redmine_tg_chat_fallback_user: Fallback telegram_bot Redmine User
-  label_redmine_tg_chat_default_conversation: Default conversation mode for new topics
+  label_redmine_tg_chat_default_conversation: Mirror all Telegram messages automatically (without /start_conversation)
+  text_redmine_tg_chat_default_conversation_hint: Leave unchecked to sync only messages between /start_conversation and /stop_conversation.
   label_redmine_tg_chat_receive_mode: Receive mode
   option_redmine_tg_chat_receive_polling: Polling (via proxy / outbound)
   option_redmine_tg_chat_receive_webhook: Webhook (inbound HTTPS)

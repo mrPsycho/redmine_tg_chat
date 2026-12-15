@@ -21,6 +21,10 @@ class BackgroundPollerTest < ActiveSupport::TestCase
       true
     end
 
+    def get_me
+      { 'username' => 'example_redmine_tg_bot' }
+    end
+
     def get_updates(offset:, timeout:, allowed_updates:)
       @get_updates_calls << { offset: offset, timeout: timeout, allowed_updates: allowed_updates }
       raise @error if @error
@@ -91,12 +95,20 @@ class BackgroundPollerTest < ActiveSupport::TestCase
     second = RedmineTgChat::BackgroundPoller.new(root: Pathname.new(@tmpdir))
 
     assert first.acquire_lock!
-    second.stub(:acquire_lock!, false) do
-      assert_not second.acquire_lock!
-    end
+    assert_not second.acquire_lock!
   ensure
     first&.release_lock!
     second&.release_lock!
+  end
+
+  def test_activate_syncs_bot_username_from_get_me
+    fake = FakeClient.new
+    poller = RedmineTgChat::BackgroundPoller.new(client: fake, root: Pathname.new(@tmpdir), logger: Rails.logger)
+
+    Setting.plugin_redmine_tg_chat = { 'bot_username' => 'stale_bot_username' }
+    poller.activate!
+
+    assert_equal 'example_redmine_tg_bot', RedmineTgChat::Configuration.bot_username
   end
 
   def test_atomic_offset_file_is_read_back

@@ -41,6 +41,27 @@ module RedmineTgChat
       SecretStore.decrypt(setting(:bot_token_encrypted))
     end
 
+    def bot_username
+      setting(:bot_username).to_s.strip.sub(/\A@+/, '')
+    end
+
+    def update_bot_username!(username)
+      normalized = username.to_s.strip.sub(/\A@+/, '')
+      return bot_username if normalized.blank?
+      return bot_username if bot_username.casecmp?(normalized)
+
+      persist_settings('bot_username' => normalized)
+      normalized
+    end
+
+    def sync_bot_username!(client = TelegramClient.new)
+      me = client.get_me
+      username = me['username'] || me[:username]
+      update_bot_username!(username)
+    rescue TelegramClient::ApiError, StandardError
+      nil
+    end
+
     def bot_token_configured?
       bot_token.present?
     end
