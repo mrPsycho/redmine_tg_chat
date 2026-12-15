@@ -7,6 +7,7 @@ require 'uri'
 module RedmineTgChat
   class ProxyRotator
     Candidate = Struct.new(:proxy_url)
+    MAX_PROXY_ATTEMPTS = 20
 
     @mutex = Mutex.new
     @last_used_proxy_url = nil
@@ -188,7 +189,8 @@ module RedmineTgChat
 
       if error.is_a?(RedmineTgChat::TelegramClient::ApiError)
         return true if error.error_code.to_i == 0
-        return true if error.description.to_s == 'Invalid JSON response from Telegram'
+        return true if error.retryable?
+        return true if error.description.to_s.include?('Invalid JSON')
 
         return false
       end
@@ -202,6 +204,9 @@ module RedmineTgChat
       ensure_working_proxy_pool_before_request!
 
       loop do
+        break_attempts = attempted.length >= MAX_PROXY_ATTEMPTS
+        raise TelegramClient::ApiError.new(0, "Proxy transport failed after #{MAX_PROXY_ATTEMPTS} attempts") if break_attempts
+
         proxy_url = checkout_next_working_proxy!(exclude: attempted)
         unless proxy_url
           ensure_working_proxy_pool_before_request!(force_refresh: true)
@@ -219,14 +224,17 @@ module RedmineTgChat
             raise
           end
           mark_proxy_failed(proxy_url, e)
+          if e.is_a?(RedmineTgChat::TelegramClient::ApiError) &&
+             e.error_code.to_i == 429 && e.retry_after
+            sleep([e.retry_after, 60].min)
+          end
           if TgChatProxyEntry.table_exists? &&
              (TgChatProxyEntry.active_entries.count.zero? ||
               TgChatProxyEntry.maximum(:updated_at).nil? ||
               TgChatProxyEntry.maximum(:updated_at) < 15.minutes.ago)
             ensure_working_proxy_pool_before_request!(force_refresh: true)
           end
-          next if attempted.length < 5
-          raise TelegramClient::ApiError.new(0, "Proxy transport failed: #{safe_error_text(e)}")
+          next
         end
       end
     end

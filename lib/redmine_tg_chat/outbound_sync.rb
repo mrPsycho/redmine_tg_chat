@@ -9,29 +9,37 @@ module RedmineTgChat
       subscription = TgChatProjectSubscription.for_project(issue.project)
       return unless subscription&.enabled? && subscription.auto_create_topics?
       return unless issue.project.module_enabled?(:redmine_tg_chat)
-      return if TgChatIssueTopic.exists?(issue_id: issue.id)
 
       client = TelegramClient.new
-      result = client.create_forum_topic(chat_id: subscription.chat_id,
-                                         name: Formatter.topic_title(issue))
-      thread_id = result['message_thread_id']
-      return unless thread_id
+      topic = TgChatIssueTopic.find_by(issue_id: issue.id)
+      unless topic
+        result = client.create_forum_topic(chat_id: subscription.chat_id,
+                                           name: Formatter.topic_title(issue))
+        thread_id = result['message_thread_id']
+        return unless thread_id
 
-      topic = TgChatIssueTopic.create!(issue: issue, project: issue.project,
-                                       chat_id: subscription.chat_id,
-                                       message_thread_id: thread_id,
-                                       conversation_active: Configuration.default_conversation_active?)
+        topic = TgChatIssueTopic.create!(issue: issue, project: issue.project,
+                                         chat_id: subscription.chat_id,
+                                         message_thread_id: thread_id,
+                                         conversation_active: Configuration.default_conversation_active?)
+      end
 
-      sent = client.send_message(chat_id: subscription.chat_id,
-                                 text: Formatter.issue_message(issue),
-                                 message_thread_id: thread_id)
-      record_message(issue: issue, topic: topic, direction: 'redmine_to_telegram',
-                     telegram_message_id: sent['message_id'])
+      unless TgChatSyncedMessage.exists?(issue_id: issue.id, journal_id: nil,
+                                         attachment_id: nil,
+                                         direction: 'redmine_to_telegram')
+        sent = client.send_message(chat_id: topic.chat_id,
+                                   text: Formatter.issue_message(issue),
+                                   message_thread_id: topic.message_thread_id)
+        record_message(issue: issue, topic: topic, direction: 'redmine_to_telegram',
+                       telegram_message_id: sent['message_id'])
+      end
 
       issue.attachments.each do |attachment|
         send_attachment(client, topic, attachment)
       end
+      nil
     rescue TelegramClient::ApiError => e
+      raise if e.retryable?
       if e.error_code.to_i == 400 && e.description.to_s.include?('not enough rights')
         Rails.logger.error(
           "[redmine_tg_chat] outbound issue sync failed (#{e.error_code}): " \
@@ -43,6 +51,9 @@ module RedmineTgChat
       end
       nil
     rescue StandardError => e
+      raise if e.is_a?(Net::OpenTimeout) || e.is_a?(Net::ReadTimeout) ||
+               e.is_a?(Errno::ECONNREFUSED) || e.is_a?(Errno::ECONNRESET) ||
+               e.is_a?(RedmineTgChat::Socks5HTTP::ProxyError)
       Rails.logger.error(
         "[redmine_tg_chat] unexpected outbound issue sync failure: " \
         "#{TelegramClient.safe_error_message(e)}"
@@ -64,23 +75,36 @@ module RedmineTgChat
       return unless subscription&.enabled? && subscription.replicate_journals?
 
       topic = TgChatIssueTopic.find_by(issue_id: issue.id)
+      if !topic && subscription.auto_create_topics?
+        sync_new_issue(issue.id)
+        topic = TgChatIssueTopic.find_by(issue_id: issue.id)
+      end
       return unless topic
-      return if TgChatSyncedMessage.exists?(issue_id: issue.id, journal_id: journal.id,
-                                            direction: 'redmine_to_telegram')
 
       client = TelegramClient.new
-      sent = client.send_message(chat_id: topic.chat_id,
-                                 text: Formatter.journal_message(journal),
-                                 message_thread_id: topic.message_thread_id)
-      record_message(issue: issue, topic: topic, journal: journal,
-                     direction: 'redmine_to_telegram',
-                     telegram_message_id: sent['message_id'])
+      unless TgChatSyncedMessage.exists?(issue_id: issue.id, journal_id: journal.id,
+                                         direction: 'redmine_to_telegram')
+        sent = client.send_message(chat_id: topic.chat_id,
+                                   text: Formatter.journal_message(journal),
+                                   message_thread_id: topic.message_thread_id)
+        record_message(issue: issue, topic: topic, journal: journal,
+                       direction: 'redmine_to_telegram',
+                       telegram_message_id: sent['message_id'])
+      end
 
-      journal.details.where(property: 'attachment').find_each do |detail|
-        attachment = Attachment.find_by(id: detail.prop_key)
-        send_attachment(client, topic, attachment, journal: journal) if attachment
+      if journal.respond_to?(:details)
+        journal.details.where(property: 'attachment').find_each do |detail|
+          attachment = Attachment.find_by(id: detail.prop_key)
+          if attachment
+            delivered = TgChatSyncedMessage.exists?(issue_id: issue.id, journal_id: journal.id,
+                                                    attachment_id: attachment.id,
+                                                    direction: 'redmine_to_telegram')
+            send_attachment(client, topic, attachment, journal: journal) unless delivered
+          end
+        end
       end
     rescue TelegramClient::ApiError => e
+      raise if e.retryable?
       Rails.logger.warn("[redmine_tg_chat] outbound journal sync failed (#{e.error_code}): #{e.description}")
       nil
     rescue ActiveRecord::RecordNotFound
@@ -90,6 +114,10 @@ module RedmineTgChat
     def send_attachment(client, topic, attachment, journal: nil)
       path = attachment.diskfile
       return unless path && File.file?(path)
+      delivered = TgChatSyncedMessage.exists?(issue_id: topic.issue.id, journal_id: journal&.id,
+                                              attachment_id: attachment.id,
+                                              direction: 'redmine_to_telegram')
+      return if delivered
 
       result = if attachment.image? && attachment.filesize.to_i < 10 * 1024 * 1024
                  client.send_photo(chat_id: topic.chat_id, file_path: path,
@@ -106,6 +134,7 @@ module RedmineTgChat
                      attachment: attachment, direction: 'redmine_to_telegram',
                      telegram_message_id: result['message_id'])
     rescue TelegramClient::ApiError => e
+      raise if e.retryable?
       Rails.logger.warn("[redmine_tg_chat] attachment sync failed for attachment #{attachment&.id} (#{e.error_code}): #{e.description}")
       nil
     end
