@@ -55,7 +55,7 @@ module RedmineTgChat
         return setting(:proxy_url).to_s.presence
       end
       if defined?(TgChatProxyEntry) && TgChatProxyEntry.table_exists?
-        return TgChatProxyEntry.active_entry&.proxy_url || setting(:proxy_url).to_s.presence
+        return TgChatProxyEntry.active_entry&.proxy_url
       end
       setting(:proxy_url).to_s.presence
     end
@@ -65,6 +65,12 @@ module RedmineTgChat
     end
 
     def active_proxy_url
+      if proxy_rotation_enabled?
+        if defined?(TgChatProxyEntry) && TgChatProxyEntry.table_exists?
+          return TgChatProxyEntry.active_entry&.proxy_url
+        end
+        return nil
+      end
       if defined?(TgChatProxyEntry) && TgChatProxyEntry.table_exists?
         entry_url = TgChatProxyEntry.active_entry&.proxy_url
         return entry_url if entry_url.present?
