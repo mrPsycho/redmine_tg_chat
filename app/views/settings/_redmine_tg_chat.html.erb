@@ -17,6 +17,15 @@
   </p>
 
   <p>
+    <label><%= l(:label_redmine_tg_chat_receive_mode) %></label>
+    <%= select_tag 'settings[receive_mode]',
+                   options_for_select([
+                     [l(:option_redmine_tg_chat_receive_polling), 'polling'],
+                     [l(:option_redmine_tg_chat_receive_webhook), 'webhook']
+                   ], RedmineTgChat::Configuration.receive_mode) %>
+  </p>
+
+  <p>
     <label><%= l(:label_redmine_tg_chat_api_base_url) %></label>
     <%= text_field_tag 'settings[api_base_url]', settings['api_base_url'],
                        placeholder: 'https://api.telegram.org', size: 60 %>
@@ -295,6 +304,11 @@
               method: :post,
               data: { turbo_method: :post },
               class: 'icon icon-test' %>
+  <%= link_to l(:label_redmine_tg_chat_enable_polling),
+              redmine_tg_chat_enable_polling_path,
+              method: :post,
+              data: { turbo_method: :post },
+              class: 'icon icon-clock' %>
   <%= link_to l(:label_redmine_tg_chat_set_webhook),
               redmine_tg_chat_set_webhook_path,
               method: :post,

@@ -5,6 +5,9 @@ post 'redmine_tg_chat/webhook',
 post 'redmine_tg_chat/admin/test_connection',
      to: 'tg_chat_admin#test_connection',
      as: :redmine_tg_chat_test_connection
+post 'redmine_tg_chat/admin/enable_polling',
+     to: 'tg_chat_admin#enable_polling',
+     as: :redmine_tg_chat_enable_polling
 post 'redmine_tg_chat/admin/set_webhook',
      to: 'tg_chat_admin#set_webhook',
      as: :redmine_tg_chat_set_webhook

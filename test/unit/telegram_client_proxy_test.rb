@@ -183,6 +183,43 @@ class TelegramClientProxyTest < ActiveSupport::TestCase
     refute_includes error.message, 'secret@'
   end
 
+  def test_get_updates_uses_read_timeout_above_long_poll_timeout
+    client = RedmineTgChat::TelegramClient.new('123456:test', proxy_url: 'socks5h://proxy.example:1080')
+    http = client.send(:build_http, URI.parse('https://api.telegram.org/bot123/getUpdates'), read_timeout: 25)
+
+    assert_operator http.read_timeout, :>, 10
+    assert_equal 25, http.read_timeout
+  end
+
+  def test_delete_webhook_keeps_pending_updates_by_default
+    client = RedmineTgChat::TelegramClient.new('123456:test', proxy_url: 'http://proxy.example:8080')
+    request = nil
+
+    client.stub(:perform_http, ->(_uri, built_request, read_timeout: nil) {
+      request = built_request
+      Struct.new(:body, :code).new('{"ok":true,"result":true}', '200')
+    }) do
+      assert_equal true, client.delete_webhook(drop_pending_updates: false)
+      payload = JSON.parse(request.body)
+      assert_equal false, payload['drop_pending_updates']
+    end
+  end
+
+  def test_edit_forum_topic_truncates_name
+    client = RedmineTgChat::TelegramClient.new('123456:test', proxy_url: 'http://proxy.example:8080')
+    request = nil
+
+    client.stub(:perform_http, ->(_uri, built_request, read_timeout: nil) {
+      request = built_request
+      Struct.new(:body, :code).new('{"ok":true,"result":true}', '200')
+    }) do
+      name = 'demo/42: ' + ('x' * 140)
+      assert_equal true, client.edit_forum_topic(chat_id: '-1001', message_thread_id: 100, name: name)
+      payload = JSON.parse(request.body)
+      assert_equal 128, payload['name'].length
+    end
+  end
+
   def test_http_proxy_http_builder
     uri = URI.parse('http://api.example.test/send')
     http = RedmineTgChat::Socks5HTTP.build_http(uri,

@@ -65,6 +65,12 @@ module RedmineTgChat
       api_request('createForumTopic', chat_id: chat_id, name: name.to_s.slice(0, 128))
     end
 
+    def edit_forum_topic(chat_id:, message_thread_id:, name:)
+      api_request('editForumTopic', chat_id: chat_id,
+                 message_thread_id: message_thread_id,
+                 name: name.to_s.slice(0, 128))
+    end
+
     def send_message(chat_id:, text:, message_thread_id: nil, parse_mode: 'HTML', disable_web_page_preview: true)
       params = { chat_id: chat_id, text: text.to_s, parse_mode: parse_mode,
                  disable_web_page_preview: disable_web_page_preview }
@@ -113,10 +119,10 @@ module RedmineTgChat
       api_request('deleteWebhook', drop_pending_updates: drop_pending_updates)
     end
 
-    def get_updates(offset: nil, timeout: 25, allowed_updates: ['message'])
+    def get_updates(offset: nil, timeout: 10, allowed_updates: ['message'])
       params = { timeout: timeout, allowed_updates: Array(allowed_updates) }
       params[:offset] = offset if offset
-      api_request('getUpdates', params)
+      api_request('getUpdates', params, read_timeout: [timeout.to_i + 15, 25].max)
     end
 
     def set_my_commands(commands)
@@ -125,14 +131,15 @@ module RedmineTgChat
 
     private
 
-    def api_request(method_name, params = {})
+    def api_request(method_name, params = nil, read_timeout: nil, **kwargs)
+      params = (params || {}).merge(kwargs)
       raise ApiError.new(401, 'Bot token is not configured') if @bot_token.blank?
 
       uri = URI("#{@api_base_url}/bot#{@bot_token}/#{method_name}")
       request = Net::HTTP::Post.new(uri)
       request['Content-Type'] = 'application/json'
       request.body = JSON.generate(params)
-      response = perform_http(uri, request)
+      response = perform_http(uri, request, read_timeout: read_timeout)
       parse_response(response)
     end
 
@@ -167,9 +174,9 @@ module RedmineTgChat
       parse_response(perform_http(uri, request))
     end
 
-    def perform_http(uri, request)
+    def perform_http(uri, request, read_timeout: nil)
       execute_http(uri) do |active_uri|
-        http = build_http(active_uri)
+        http = build_http(active_uri, read_timeout: read_timeout)
         request.body = request.body.b.dup if request.respond_to?(:body) && request.body
         http.request(request)
       end
@@ -220,13 +227,14 @@ module RedmineTgChat
       raise ApiError.new(0, 'Invalid JSON/HTML proxy response', retryable: true)
     end
 
-    def build_http(uri)
+    def build_http(uri, read_timeout: nil)
       timeout = RedmineTgChat::Configuration.proxy_probe_timeout
+      effective_read_timeout = read_timeout.present? ? read_timeout.to_i : timeout
       RedmineTgChat::Socks5HTTP.build_http(
         uri,
         proxy_url: @proxy_url,
         open_timeout: timeout,
-        read_timeout: timeout
+        read_timeout: effective_read_timeout
       )
     end
 

@@ -86,6 +86,21 @@ module RedmineTgChat
       return unless topic
 
       client = TelegramClient.new
+
+      if topic_name_changed?(journal)
+        begin
+          client.edit_forum_topic(chat_id: topic.chat_id,
+                                  message_thread_id: topic.message_thread_id,
+                                  name: Formatter.topic_title(issue))
+        rescue TelegramClient::ApiError => e
+          if !(e.error_code.to_i == 400 && e.description.to_s.upcase.include?('TOPIC_NOT_MODIFIED'))
+            Rails.logger.warn("[redmine_tg_chat] topic rename failed (#{e.error_code}): #{e.description}")
+          end
+        rescue StandardError => e
+          Rails.logger.warn("[redmine_tg_chat] topic rename failed: #{TelegramClient.safe_error_message(e)}")
+        end
+      end
+
       unless TgChatSyncedMessage.exists?(issue_id: issue.id, journal_id: journal.id,
                                          direction: 'redmine_to_telegram')
         sent = client.send_message(chat_id: topic.chat_id,
@@ -97,7 +112,13 @@ module RedmineTgChat
       end
 
       if journal.respond_to?(:details)
-        journal.details.where(property: 'attachment').find_each do |detail|
+        attachment_details = if journal.details.respond_to?(:where)
+                               journal.details.where(property: 'attachment')
+                             else
+                               Array(journal.details).select { |detail| detail.property.to_s == 'attachment' }
+                             end
+        each_detail = attachment_details.respond_to?(:find_each) ? attachment_details.method(:find_each) : lambda { |&block| attachment_details.each(&block) }
+        each_detail.call do |detail|
           attachment = Attachment.find_by(id: detail.prop_key)
           if attachment
             delivered = TgChatSyncedMessage.exists?(issue_id: issue.id, journal_id: journal.id,
@@ -118,6 +139,29 @@ module RedmineTgChat
     rescue ActiveRecord::RecordNotFound
       nil
     end
+
+    def topic_name_changed?(journal)
+      return false unless journal.respond_to?(:details)
+
+      details = journal.details
+      if details.respond_to?(:where)
+        attr_details = details.where(property: 'attr')
+        if attr_details.respond_to?(:to_a)
+          details = attr_details.to_a
+        elsif attr_details.respond_to?(:find_each)
+          found = []
+          attr_details.find_each { |detail| found << detail }
+          details = found
+        end
+      elsif details.respond_to?(:to_a)
+        details = details.to_a
+      end
+
+      Array(details).any? do |detail|
+        detail.property.to_s == 'attr' && %w[subject project_id].include?(detail.prop_key.to_s)
+      end
+    end
+    module_function :topic_name_changed?
 
     def send_attachment(client, topic, attachment, journal: nil)
       path = attachment.diskfile

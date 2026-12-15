@@ -274,4 +274,82 @@ class OutboundSyncTest < ActiveSupport::TestCase
     assert_includes log_message, 'Ensure the bot is an administrator'
     assert_includes log_message, 'Manage Topics'
   end
+
+  def test_subject_change_edits_existing_forum_topic
+    detail = Struct.new(:property, :prop_key).new('attr', 'subject')
+    journal = Struct.new(:issue, :private_notes?, :journalized_type, :id, :details, keyword_init: true).new(
+      issue: @issue,
+      private_notes?: false,
+      journalized_type: 'Issue',
+      id: 15,
+      details: [detail]
+    )
+    topic = FakeTopic.new(issue: @issue, chat_id: '-1001', message_thread_id: 100)
+    subscription = FakeSubscription.new(chat_id: '-1001', enabled: true,
+                                        auto_create_topics: true, replicate_journals: true)
+    client = Minitest::Mock.new
+    client.expect :edit_forum_topic, true,
+                  [chat_id: '-1001', message_thread_id: 100, name: 'demo/42: New title']
+    client.expect :send_message, { 'message_id' => 801 },
+                  [chat_id: '-1001', text: 'journal', message_thread_id: 100]
+
+    @issue.define_singleton_method(:subject) { 'New title' }
+    @project.define_singleton_method(:identifier) { 'demo' }
+
+    Journal.stub(:find_by, journal) do
+      ::TgChatProjectSubscription.stub(:for_project, subscription) do
+        ::TgChatIssueTopic.stub(:find_by, topic) do
+          ::TgChatSyncedMessage.stub(:exists?, false) do
+            ::TgChatSyncedMessage.stub(:create, true) do
+              RedmineTgChat::Formatter.stub(:journal_message, 'journal') do
+                RedmineTgChat::TelegramClient.stub(:new, client) do
+                  RedmineTgChat::OutboundSync.sync_journal(15)
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+
+    client.verify
+  end
+
+  def test_topic_not_modified_is_ignored
+    detail = Struct.new(:property, :prop_key).new('attr', 'subject')
+    journal = Struct.new(:issue, :private_notes?, :journalized_type, :id, :details, keyword_init: true).new(
+      issue: @issue,
+      private_notes?: false,
+      journalized_type: 'Issue',
+      id: 16,
+      details: [detail]
+    )
+    topic = FakeTopic.new(issue: @issue, chat_id: '-1001', message_thread_id: 100)
+    subscription = FakeSubscription.new(chat_id: '-1001', enabled: true,
+                                        auto_create_topics: true, replicate_journals: true)
+    @issue.define_singleton_method(:subject) { 'New title' }
+    client = Object.new
+    client.define_singleton_method(:edit_forum_topic) do |_args|
+      raise RedmineTgChat::TelegramClient::ApiError.new(400, 'Bad Request: TOPIC_NOT_MODIFIED')
+    end
+    client.define_singleton_method(:send_message) { |_args| { 'message_id' => 802 } }
+
+    Journal.stub(:find_by, journal) do
+      ::TgChatProjectSubscription.stub(:for_project, subscription) do
+        ::TgChatIssueTopic.stub(:find_by, topic) do
+          ::TgChatSyncedMessage.stub(:exists?, false) do
+            ::TgChatSyncedMessage.stub(:create, true) do
+              RedmineTgChat::Formatter.stub(:journal_message, 'journal') do
+                RedmineTgChat::TelegramClient.stub(:new, client) do
+                  assert_nothing_raised do
+                    RedmineTgChat::OutboundSync.sync_journal(16)
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
 end

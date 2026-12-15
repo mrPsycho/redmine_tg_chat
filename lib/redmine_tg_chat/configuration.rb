@@ -45,6 +45,15 @@ module RedmineTgChat
       bot_token.present?
     end
 
+    def receive_mode
+      mode = setting(:receive_mode).to_s.strip.downcase
+      %w[polling webhook].include?(mode) ? mode : 'polling'
+    end
+
+    def polling_enabled?
+      receive_mode == 'polling'
+    end
+
     def api_base_url
       configured = setting(:api_base_url).to_s.strip
       configured.present? ? configured.sub(%r{/+\z}, '') : 'https://api.telegram.org'

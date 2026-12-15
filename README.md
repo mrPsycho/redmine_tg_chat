@@ -55,6 +55,12 @@ The webhook route is:
 https://<redmine-host>/redmine_tg_chat/webhook
 ```
 
+## Topic names and receive modes
+
+Telegram topic names use `<project_slug>/<issue_id>: <subject>`. If the issue subject is blank or whitespace-only, the name keeps the trailing `": "`. Projectless issues use `"<issue_id>: <subject>"`. Names are limited to Telegram's 128-character maximum.
+
+The plugin defaults to built-in polling with the configured proxy pool. In **Administration → Plugins → redmine_tg_chat → Configure**, choose **Polling (via proxy / outbound)** or **Webhook (inbound HTTPS)**. **Enable Built-in Polling** deletes the Telegram webhook without dropping pending updates, registers bot commands, and starts the supervised poller in web server workers. The offset is persisted in `Rails.root/tmp/redmine_tg_chat_poll_offset`; only one worker holds the poller file lock at a time.
+
 ## Configure in Redmine
 
 Open **Administration → Plugins → redmine_tg_chat → Configure**.
