@@ -46,16 +46,20 @@ class OutboundSyncTest < ActiveSupport::TestCase
     Issue.stub(:find_by, @issue) do
       ::TgChatProjectSubscription.stub(:for_project, subscription) do
         ::TgChatIssueTopic.stub(:exists?, false) do
-          ::TgChatIssueTopic.stub(:create!, FakeTopic.new(issue: @issue, chat_id: '-1001', message_thread_id: 100)) do
-            ::TgChatSyncedMessage.stub(:create, true) do
-              @issue.define_singleton_method(:subject) { 'x' * 140 }
-              @issue.define_singleton_method(:id) { 42 }
-              @project.define_singleton_method(:module_enabled?) { |_name| true }
-              RedmineTgChat::Formatter.stub(:topic_title, 'x' * 128) do
-                RedmineTgChat::Formatter.stub(:issue_message, 'x') do
-                  RedmineTgChat::TelegramClient.stub(:new, client) do
-                    File.stub(:file?, true) do
-                      RedmineTgChat::OutboundSync.sync_new_issue(42)
+          ::TgChatIssueTopic.stub(:find_by, nil) do
+            ::TgChatIssueTopic.stub(:create!, FakeTopic.new(issue: @issue, chat_id: '-1001', message_thread_id: 100)) do
+              ::TgChatSyncedMessage.stub(:exists?, false) do
+                ::TgChatSyncedMessage.stub(:create, true) do
+                  @issue.define_singleton_method(:subject) { 'x' * 140 }
+                  @issue.define_singleton_method(:id) { 42 }
+                  @project.define_singleton_method(:module_enabled?) { |_name| true }
+                  RedmineTgChat::Formatter.stub(:topic_title, 'x' * 128) do
+                    RedmineTgChat::Formatter.stub(:issue_message, 'x') do
+                      RedmineTgChat::TelegramClient.stub(:new, client) do
+                        File.stub(:file?, true) do
+                          RedmineTgChat::OutboundSync.sync_new_issue(42)
+                        end
+                      end
                     end
                   end
                 end
@@ -154,11 +158,83 @@ class OutboundSyncTest < ActiveSupport::TestCase
     subscription = FakeSubscription.new(chat_id: '-1001', enabled: true,
                                         auto_create_topics: true, replicate_journals: true)
     @project.define_singleton_method(:module_enabled?) { |_name| true }
+    topic = FakeTopic.new(issue: @issue, chat_id: '-1001', message_thread_id: 100)
 
     Issue.stub(:find_by, @issue) do
       ::TgChatProjectSubscription.stub(:for_project, subscription) do
-        ::TgChatIssueTopic.stub(:exists?, true) do
+        ::TgChatIssueTopic.stub(:find_by, topic) do
+          ::TgChatSyncedMessage.stub(:exists?, true) do
+            RedmineTgChat::TelegramClient.stub(:new, Object.new) do
           assert_nil RedmineTgChat::OutboundSync.sync_new_issue(42)
+            end
+          end
+        end
+      end
+    end
+  end
+
+  def test_existing_topic_resumes_unsent_initial_message_without_duplicate_topic
+    subscription = FakeSubscription.new(chat_id: '-1001', enabled: true,
+                                        auto_create_topics: true, replicate_journals: true)
+    topic = FakeTopic.new(issue: @issue, chat_id: '-1001', message_thread_id: 100)
+    @project.define_singleton_method(:module_enabled?) { |_name| true }
+    client = Minitest::Mock.new
+    client.expect :send_message, { 'message_id' => 701 },
+                  [chat_id: '-1001', text: 'initial', message_thread_id: 100]
+
+    Issue.stub(:find_by, @issue) do
+      ::TgChatProjectSubscription.stub(:for_project, subscription) do
+        ::TgChatIssueTopic.stub(:find_by, topic) do
+          ::TgChatSyncedMessage.stub(:exists?, false) do
+            ::TgChatSyncedMessage.stub(:create, true) do
+              RedmineTgChat::Formatter.stub(:issue_message, 'initial') do
+                RedmineTgChat::TelegramClient.stub(:new, client) do
+                  RedmineTgChat::OutboundSync.sync_new_issue(42)
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+
+    client.verify
+  end
+
+  def test_journal_sync_raises_retryable_api_error_until_job_retries
+    journal = Struct.new(:issue, :private_notes?, :journalized_type, :id, :details, keyword_init: true).new(
+      issue: @issue,
+      private_notes?: false,
+      journalized_type: 'Issue',
+      id: 14,
+      details: []
+    )
+    journal.define_singleton_method(:details) do
+      Object.new.tap do |relation|
+        relation.define_singleton_method(:where) { |_args| relation }
+        relation.define_singleton_method(:find_each) { |_args = nil| nil }
+      end
+    end
+    topic = FakeTopic.new(issue: @issue, chat_id: '-1001', message_thread_id: 100)
+    subscription = FakeSubscription.new(chat_id: '-1001', enabled: true,
+                                        auto_create_topics: true, replicate_journals: true)
+    client = Object.new
+    client.define_singleton_method(:send_message) do |_args|
+      raise RedmineTgChat::TelegramClient::ApiError.new(0, 'Proxy transport failed', retryable: true)
+    end
+
+    Journal.stub(:find_by, journal) do
+      ::TgChatProjectSubscription.stub(:for_project, subscription) do
+        ::TgChatIssueTopic.stub(:find_by, topic) do
+          ::TgChatSyncedMessage.stub(:exists?, false) do
+            RedmineTgChat::Formatter.stub(:journal_message, 'journal') do
+              RedmineTgChat::TelegramClient.stub(:new, client) do
+                assert_raises(RedmineTgChat::TelegramClient::ApiError) do
+                  RedmineTgChat::OutboundSync.sync_journal(14)
+                end
+              end
+            end
+          end
         end
       end
     end
@@ -182,10 +258,12 @@ class OutboundSyncTest < ActiveSupport::TestCase
     Issue.stub(:find_by, @issue) do
       ::TgChatProjectSubscription.stub(:for_project, subscription) do
         ::TgChatIssueTopic.stub(:exists?, false) do
-          RedmineTgChat::Formatter.stub(:topic_title, 'Test topic') do
-            RedmineTgChat::TelegramClient.stub(:new, client) do
-              Rails.stub(:logger, logger) do
-                assert_nil RedmineTgChat::OutboundSync.sync_new_issue(42)
+          ::TgChatIssueTopic.stub(:find_by, nil) do
+            RedmineTgChat::Formatter.stub(:topic_title, 'Test topic') do
+              RedmineTgChat::TelegramClient.stub(:new, client) do
+                Rails.stub(:logger, logger) do
+                  assert_nil RedmineTgChat::OutboundSync.sync_new_issue(42)
+                end
               end
             end
           end

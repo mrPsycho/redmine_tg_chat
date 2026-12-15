@@ -71,6 +71,36 @@ class TelegramClientProxyTest < ActiveSupport::TestCase
     end
   end
 
+  def test_send_message_retries_across_five_proxy_failures
+    proxies = 5.times.map { |i| "http://proxy#{i + 1}.test:8080" }
+    proxies.each_with_index do |proxy_url, index|
+      TgChatProxyEntry.create!(proxy_url: proxy_url, status: 'active', position: index + 1)
+    end
+
+    rotator = RedmineTgChat::ProxyRotator.new(bot_token: '123456:test')
+    yielded = []
+    clients = [
+      Net::OpenTimeout.new('P1 timeout'),
+      Net::HTTPBadResponse.new('P2 502'),
+      RedmineTgChat::TelegramClient::ApiError.new(403, '<html>proxy forbidden</html>', retryable: true),
+      RedmineTgChat::TelegramClient::ApiError.new(504, 'Bad Gateway', retryable: true),
+      nil
+    ]
+
+    rotator.stub(:ensure_working_proxy_pool_before_request!, nil) do
+      rotator.stub(:checkout_next_working_proxy!, ->(*) { proxies.fetch(yielded.length) }) do
+        result = rotator.execute_with_rotation do |proxy_url|
+          yielded << proxy_url
+          failure = clients.fetch(yielded.length - 1)
+          raise failure if failure
+          { 'message_id' => 777 }
+        end
+        assert_equal 777, result['message_id']
+        assert_equal proxies, yielded
+      end
+    end
+  end
+
   def test_tableless_round_robin_is_p1_p2_p3_p1
     mutex = RedmineTgChat::ProxyRotator.instance_variable_get(:@mutex)
     mutex.synchronize do

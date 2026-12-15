@@ -8,9 +8,19 @@ module RedmineTgChat
     PROXY_URL_NOT_PROVIDED = Object.new.freeze
 
     class ApiError < StandardError
-      attr_reader :error_code, :description
+      attr_reader :error_code, :description, :retry_after
 
-      def initialize(error_code, description)
+      def retryable?
+        return true if @retryable
+
+        @error_code.to_i == 429 ||
+          @error_code.to_i >= 500 ||
+          @error_code.to_i == 0
+      end
+
+      def initialize(error_code, description, retry_after: nil, retryable: nil)
+        @retryable = retryable
+        @retry_after = retry_after.to_i.positive? ? retry_after.to_i : nil
         @error_code = error_code
         @description = RedmineTgChat::Socks5HTTP.redact_credentials(description.to_s)
         begin
@@ -181,13 +191,24 @@ module RedmineTgChat
 
     def parse_response(response)
       payload = JSON.parse(response.body)
+      unless payload.is_a?(Hash)
+        raise ApiError.new(0, 'Invalid JSON/HTML proxy response', retryable: true)
+      end
+      unless payload.key?('ok')
+        raise ApiError.new(0, 'Invalid JSON/HTML proxy response', retryable: true)
+      end
       unless payload['ok']
-        raise ApiError.new(payload['error_code'] || response.code.to_i,
-                           payload['description'] || 'Unknown Telegram API error')
+        error_code = payload['error_code'] || response.code.to_i
+        retry_after = payload.dig('parameters', 'retry_after')
+        retryable = error_code.to_i == 429 || error_code.to_i >= 500
+        raise ApiError.new(error_code,
+                           payload['description'] || 'Unknown Telegram API error',
+                           retry_after: retry_after,
+                           retryable: retryable)
       end
       payload['result']
     rescue JSON::ParserError
-      raise ApiError.new(response.code.to_i, 'Invalid JSON response from Telegram')
+      raise ApiError.new(0, 'Invalid JSON/HTML proxy response', retryable: true)
     end
 
     def build_http(uri)
