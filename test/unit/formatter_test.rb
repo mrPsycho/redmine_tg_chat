@@ -70,5 +70,22 @@ class FormatterTest < ActiveSupport::TestCase
         assert_includes message, '#note-9'
       end
     end
+
+    def test_journal_message_resolves_status_id_and_avoids_raw_column_name
+      issue = IssueStruct.new(id: 7)
+      detail = Struct.new(:property, :prop_key, :old_value, :value).new('attr', 'status_id', '1', '5')
+      journal = Struct.new(:issue, :user, :details, :notes, :id).new(
+        issue,
+        Struct.new(:name).new('Alice'),
+        [detail],
+        '',
+        9
+      )
+
+      message = RedmineTgChat::Formatter.journal_message(journal)
+
+      assert_includes message, 'Status'
+      assert_not_includes message, 'status_id:'
+    end
   end
 end

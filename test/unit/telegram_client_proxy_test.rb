@@ -158,7 +158,7 @@ class TelegramClientProxyTest < ActiveSupport::TestCase
     client = RedmineTgChat::TelegramClient.new('123456:test', proxy_url: 'http://proxy.example:8080')
     request = nil
 
-    client.stub(:perform_http, ->(_uri, built_request) {
+    client.stub(:perform_http, ->(_uri, built_request, read_timeout: nil) {
       request = built_request
       Struct.new(:body, :code).new('{"ok":true,"result":{"message_id":1}}', '200')
     }) do
@@ -189,6 +189,15 @@ class TelegramClientProxyTest < ActiveSupport::TestCase
 
     assert_operator http.read_timeout, :>, 10
     assert_equal 25, http.read_timeout
+  end
+
+  def test_mutating_json_request_uses_read_timeout_beyond_proxy_probe
+    client = RedmineTgChat::TelegramClient.new('123456:test', proxy_url: 'socks5h://proxy.example:1080')
+    RedmineTgChat::Configuration.stub(:proxy_probe_timeout, 3) do
+      http = client.send(:build_http, URI.parse('https://api.telegram.org/bot123/sendMessage'), read_timeout: 20)
+      assert_equal 20, http.read_timeout
+      assert_operator http.open_timeout, :<=, 5
+    end
   end
 
   def test_delete_webhook_keeps_pending_updates_by_default

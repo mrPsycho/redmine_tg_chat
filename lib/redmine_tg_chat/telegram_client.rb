@@ -62,20 +62,21 @@ module RedmineTgChat
     end
 
     def create_forum_topic(chat_id:, name:)
-      api_request('createForumTopic', chat_id: chat_id, name: name.to_s.slice(0, 128))
+      api_request('createForumTopic', { chat_id: chat_id, name: name.to_s.slice(0, 128) }, read_timeout: 20)
     end
 
     def edit_forum_topic(chat_id:, message_thread_id:, name:)
       api_request('editForumTopic', chat_id: chat_id,
                  message_thread_id: message_thread_id,
-                 name: name.to_s.slice(0, 128))
+                 name: name.to_s.slice(0, 128),
+                 read_timeout: 20)
     end
 
     def send_message(chat_id:, text:, message_thread_id: nil, parse_mode: 'HTML', disable_web_page_preview: true)
       params = { chat_id: chat_id, text: text.to_s, parse_mode: parse_mode,
                  disable_web_page_preview: disable_web_page_preview }
       params[:message_thread_id] = message_thread_id if message_thread_id
-      api_request('sendMessage', params)
+      api_request('sendMessage', params, read_timeout: 20)
     end
 
     def send_photo(chat_id:, file_path:, filename:, content_type:, caption: nil, message_thread_id: nil)
@@ -179,7 +180,7 @@ module RedmineTgChat
       # Cache the complete multipart body and reset it for every proxy attempt.
       # Net::HTTP must receive the same bytes if ProxyRotator switches proxies.
       request.body = body.b.dup
-      parse_response(perform_http(uri, request))
+      parse_response(perform_http(uri, request, read_timeout: 45))
     end
 
     def perform_http(uri, request, read_timeout: nil)
@@ -236,12 +237,13 @@ module RedmineTgChat
     end
 
     def build_http(uri, read_timeout: nil)
-      timeout = RedmineTgChat::Configuration.proxy_probe_timeout
-      effective_read_timeout = read_timeout.present? ? read_timeout.to_i : timeout
+      probe_timeout = RedmineTgChat::Configuration.proxy_probe_timeout
+      open_timeout = [probe_timeout.to_i, 5].min
+      effective_read_timeout = read_timeout.present? ? read_timeout.to_i : probe_timeout
       RedmineTgChat::Socks5HTTP.build_http(
         uri,
         proxy_url: @proxy_url,
-        open_timeout: timeout,
+        open_timeout: open_timeout,
         read_timeout: effective_read_timeout
       )
     end
