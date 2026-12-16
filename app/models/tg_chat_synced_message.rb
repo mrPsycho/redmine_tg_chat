@@ -8,4 +8,5 @@ class TgChatSyncedMessage < ActiveRecord::Base
   validates :issue_id, presence: true
   validates :chat_id, presence: true
   validates :direction, presence: true, inclusion: { in: DIRECTIONS }
+  validates :sync_key, uniqueness: true, allow_nil: true
 end

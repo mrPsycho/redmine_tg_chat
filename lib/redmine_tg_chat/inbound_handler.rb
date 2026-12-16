@@ -373,11 +373,17 @@ module RedmineTgChat
       return unless telegram_message_id
       return unless issue.is_a?(Issue)
 
-      TgChatSyncedMessage.create(issue: issue, attachment: attachment, journal: journal,
-                                 chat_id: topic.chat_id,
-                                 message_thread_id: topic.message_thread_id,
-                                 telegram_message_id: telegram_message_id,
-                                 direction: 'telegram_to_redmine')
+      sync_key = "in:#{topic.chat_id}:#{telegram_message_id}:att:#{attachment&.id || 0}"
+      begin
+        TgChatSyncedMessage.create!(issue: issue, attachment: attachment, journal: journal,
+                                    chat_id: topic.chat_id,
+                                    message_thread_id: topic.message_thread_id,
+                                    telegram_message_id: telegram_message_id,
+                                    direction: 'telegram_to_redmine',
+                                    sync_key: sync_key)
+      rescue ActiveRecord::RecordNotUnique
+        nil
+      end
     end
 
     def find_assignable_user(users, target)

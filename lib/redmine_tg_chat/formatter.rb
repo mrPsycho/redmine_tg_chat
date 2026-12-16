@@ -27,13 +27,13 @@ module RedmineTgChat
 
     def issue_message(issue)
       private_badge = issue.respond_to?(:is_private?) && issue.is_private? ? '🔒 <b>Private issue</b> ' : ''
-      title = escape(issue.subject.to_s.strip)
-      author = escape(issue.author&.name)
-      project = escape(issue.project&.name)
-      tracker = escape(issue.tracker&.name)
-      status = escape(issue.status&.name)
-      priority = escape(issue.priority&.name)
-      assignee = escape(issue.assigned_to&.name)
+      title = escape(issue.respond_to?(:subject) ? issue.subject.to_s.strip : '')
+      author = escape(issue.respond_to?(:author) ? issue.author&.name : nil)
+      project = escape(issue.respond_to?(:project) ? issue.project&.name : nil)
+      tracker = escape(issue.respond_to?(:tracker) ? issue.tracker&.name : nil)
+      status = escape(issue.respond_to?(:status) ? issue.status&.name : nil)
+      priority = escape(issue.respond_to?(:priority) ? issue.priority&.name : nil)
+      assignee = escape(issue.respond_to?(:assigned_to) ? issue.assigned_to&.name : nil)
       link = escape(issue_url(issue))
 
       lines = ["#{private_badge}<b><a href=\"#{link}\">##{issue.id}: #{title}</a></b>"]
@@ -44,17 +44,22 @@ module RedmineTgChat
       lines << "Priority: #{priority}" if priority.present?
       lines << "Assignee: #{assignee}" if assignee.present?
       lines << ''
-      lines << escape(issue.description.to_s.strip) if issue.description.present?
+      if issue.description.present?
+        available = 4096 - escape(lines.join("\n")).length - 2
+        lines << escape(truncate_plain_to_escaped_length(issue.description.to_s.strip, [available, 1].max))
+      end
       truncate_html(lines.join("\n"), 4096)
     end
 
     def journal_message(journal)
       issue = journal.issue
-      author = escape(journal.user&.name || 'Unknown')
+      journal_user = journal.respond_to?(:user) ? journal.user : nil
+      author = escape(journal_user&.name || 'Unknown')
       badge = journal.respond_to?(:private_notes?) && journal.private_notes? ? '🔒 <b>Private note</b> ' : ''
       lines = ["#{badge}<b>#{author}</b>"]
 
-      changes = journal.details.reject { |detail| detail.property == 'attachment' }.map do |detail|
+      details = journal.respond_to?(:details) ? journal.details : []
+      changes = details.reject { |detail| detail.property == 'attachment' }.map do |detail|
         old_value = detail.old_value.to_s
         new_value = detail.value.to_s
         property_name = journal_detail_name(detail)
@@ -73,8 +78,11 @@ module RedmineTgChat
       end
       lines.concat(changes.map { |change| "Change: #{change}" })
 
-      note = journal.notes.to_s.strip
-      lines << escape(note) if note.present?
+      note = journal.respond_to?(:notes) ? journal.notes.to_s.strip : ''
+      if note.present?
+        available = 4096 - escape(lines.join("\n")).length - 2
+        lines << escape(truncate_plain_to_escaped_length(note, [available, 1].max))
+      end
       lines << ''
       lines << "<a href=\"#{escape(issue_url(issue))}#note-#{journal.id}\">#note-#{journal.id}</a>"
       truncate_html(lines.join("\n"), 4096)
@@ -127,6 +135,22 @@ module RedmineTgChat
     def truncate_html(text, limit)
       text = text.to_s
       text.length > limit ? "#{text.slice(0, [limit - 1, 0].max)}…" : text
+    end
+
+    def truncate_plain_to_escaped_length(text, limit)
+      text = text.to_s
+      return text if escape(text).length <= limit
+      low = 0
+      high = text.length
+      while low < high
+        mid = (low + high + 1) / 2
+        if escape(text.slice(0, mid)).length <= limit
+          low = mid
+        else
+          high = mid - 1
+        end
+      end
+      "#{text.slice(0, low)}…"
     end
   end
 end

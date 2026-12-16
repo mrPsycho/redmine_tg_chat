@@ -164,7 +164,9 @@ end
   CreateTgChatSyncedMessages,
   CreateTgChatProxyEntries,
   CreateTgChatProxyScans,
-  ResetConversationModeToExplicitMarks
+  ResetConversationModeToExplicitMarks,
+  AddUniquenessGuardsForTgChatSync,
+  AddSyncKeyToTgChatSyncedMessages
 ].each do |migration|
   migration.new.migrate(:up)
 end

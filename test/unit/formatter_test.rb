@@ -87,5 +87,22 @@ class FormatterTest < ActiveSupport::TestCase
       assert_includes message, 'Status'
       assert_not_includes message, 'status_id:'
     end
+
+    def test_long_comment_with_html_characters_is_truncated_before_escaping
+      issue = IssueStruct.new(id: 7)
+      detail = Struct.new(:property, :prop_key, :old_value, :value).new('attr', 'subject', '', '')
+      journal = Struct.new(:issue, :user, :details, :notes, :id).new(
+        issue,
+        Struct.new(:name).new('Alice'),
+        [detail],
+        ('<&' * 2500),
+        9
+      )
+
+      message = RedmineTgChat::Formatter.journal_message(journal)
+
+      assert_operator message.length, :<=, 4096
+      assert_not_includes message, '&lt;&lt;' # escaped content must remain bounded
+    end
   end
 end
