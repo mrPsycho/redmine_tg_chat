@@ -343,10 +343,11 @@ module RedmineTgChat
         Journal.where(journalized_type: 'Issue', created_on: cutoff..latest)
                .includes(:issue).order(created_on: :asc, id: :asc).find_each do |journal|
           break if delivered >= limit
-          next unless journal.issue&.project_id == project.id
+          issue = journal.issue
+          next unless issue&.project_id == project.id
           next if TgChatSyncedMessage.exists?(journal_id: journal.id,
                                                direction: 'telegram_to_redmine')
-          next if TgChatSyncedMessage.exists?(issue_id: journal.issue_id, journal_id: journal.id,
+          next if TgChatSyncedMessage.exists?(issue_id: issue.id, journal_id: journal.id,
                                                direction: 'redmine_to_telegram')
           before_count = TgChatSyncedMessage.where(journal_id: journal.id,
                                                    direction: 'redmine_to_telegram').count
