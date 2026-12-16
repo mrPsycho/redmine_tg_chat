@@ -14,7 +14,7 @@ Redmine::Plugin.register :redmine_tg_chat do
     'webhook_url' => '',
     'api_base_url' => '',
     'proxy_rotation_enabled' => '0',
-    'proxy_list_urls' => "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt\nhttps://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt\nhttps://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/socks5/data.txt\nhttps://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/http/data.txt\nhttps://raw.githubusercontent.com/vakhov/fresh-proxy-list/master/socks5.txt\nhttps://raw.githubusercontent.com/vakhov/fresh-proxy-list/master/http.txt",
+    'proxy_list_urls' => "https://raw.githubusercontent.com/hookzof/socks5_list/master/proxy.txt",
     'proxy_probe_timeout' => '4',
     'proxy_max_candidates_per_scan' => '40',
     'default_conversation_active' => '0',
