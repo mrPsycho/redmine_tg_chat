@@ -3,21 +3,19 @@ require 'securerandom'
 module RedmineTgChat
   module Configuration
     DEFAULT_PROXY_LIST_URLS = <<~PROXY_URLS.freeze
-      https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt
-      https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt
-      https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/socks5/data.txt
-      https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/http/data.txt
-      https://raw.githubusercontent.com/vakhov/fresh-proxy-list/master/socks5.txt
-      https://raw.githubusercontent.com/vakhov/fresh-proxy-list/master/http.txt
-      https://raw.githubusercontent.com/vakhov/fresh-proxy-list/master/https.txt
+      https://raw.githubusercontent.com/hookzof/socks5_list/master/proxy.txt
     PROXY_URLS
 
     LEGACY_PROXY_LIST_URLS = [
-      'https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt',
-      'https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/socks5/data.txt',
       'https://raw.githubusercontent.com/iplocate/free-proxy-list/main/protocols/socks5.txt',
       'https://raw.githubusercontent.com/iplocate/free-proxy-list/main/all-proxies.txt',
       'https://raw.githubusercontent.com/iplocate/free-proxy-list/refs/heads/main/all-proxies.txt'
+    ].freeze
+
+    OLD_DEFAULT_PROXY_LIST_URLS = [
+      'https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt',
+      'https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/socks5/data.txt',
+      'https://raw.githubusercontent.com/vakhov/fresh-proxy-list/master/socks5.txt'
     ].freeze
 
     module_function
@@ -118,11 +116,12 @@ module RedmineTgChat
 
     def proxy_list_urls
       configured = setting(:proxy_list_urls).to_s
-      source = if configured.present? && LEGACY_PROXY_LIST_URLS.none? { |url| configured.include?(url) }
-                 configured
-               else
-                 DEFAULT_PROXY_LIST_URLS
-               end
+      configured_lines = configured.lines.map(&:strip).reject(&:blank?).uniq
+      legacy_default = configured_lines.empty? ||
+                       (configured_lines.length <= 3 &&
+                        configured_lines.all? { |url| OLD_DEFAULT_PROXY_LIST_URLS.include?(url) }) ||
+                       LEGACY_PROXY_LIST_URLS.any? { |url| configured.include?(url) }
+      source = legacy_default ? DEFAULT_PROXY_LIST_URLS : configured
       source.lines.map(&:strip).reject(&:blank?).uniq
     end
 
