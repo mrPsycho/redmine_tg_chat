@@ -1,8 +1,22 @@
 module RedmineTgChat
   module OutboundSync
+    @sync_locks_mutex = Mutex.new
+    @sync_locks = {}
+
     module_function
 
+    def with_sync_lock(key)
+      lock = @sync_locks_mutex.synchronize do
+        @sync_locks[key] ||= Mutex.new
+      end
+      lock.synchronize { yield }
+    end
+
     def sync_new_issue(issue_id)
+      with_sync_lock("issue:#{issue_id}") { sync_new_issue_locked(issue_id) }
+    end
+
+    def sync_new_issue_locked(issue_id)
       issue = Issue.find_by(id: issue_id)
       return unless issue
 
@@ -79,6 +93,10 @@ module RedmineTgChat
     end
 
     def sync_journal(journal_id)
+      with_sync_lock("journal:#{journal_id}") { sync_journal_locked(journal_id) }
+    end
+
+    def sync_journal_locked(journal_id)
       journal = Journal.find_by(id: journal_id)
       return unless journal
       return if SyncContext.suppressed? || journal.journalized_type != 'Issue'
@@ -292,15 +310,19 @@ module RedmineTgChat
       )
     end
 
-    def retry_unsynced!(since: 7.days.ago, limit: 50)
+    def retry_unsynced!(since: 7.days.ago, grace_period: 60.seconds, limit: 50)
       delivered = 0
+      grace_period = [grace_period.to_f, 0.0].max
+      latest = Time.current - grace_period
       TgChatProjectSubscription.where(enabled: true).find_each do |subscription|
         break if delivered >= limit
         project = subscription.project
         next unless project&.module_enabled?(:redmine_tg_chat)
         cutoff = [subscription.created_at, since].compact.max
 
-        Issue.where(project_id: project.id).where('created_on >= ?', cutoff).find_each do |issue|
+        Issue.where(project_id: project.id)
+             .where('created_on >= ? AND created_on <= ?', cutoff, latest)
+             .find_each do |issue|
           break if delivered >= limit
           synced = TgChatSyncedMessage.exists?(
             issue_id: issue.id, journal_id: nil, attachment_id: nil,
@@ -318,7 +340,7 @@ module RedmineTgChat
           end
         end
 
-        Journal.where(journalized_type: 'Issue', created_on: cutoff..Time.current)
+        Journal.where(journalized_type: 'Issue', created_on: cutoff..latest)
                .includes(:issue).order(created_on: :asc, id: :asc).find_each do |journal|
           break if delivered >= limit
           next unless journal.issue&.project_id == project.id
