@@ -46,10 +46,12 @@ class ProxyRotatorTest < ActiveSupport::TestCase
     rotator = RedmineTgChat::ProxyRotator.new
 
     socks = rotator.parse_proxy_list("1.2.3.4:1080\n", 'https://example.test/protocols/socks5.txt')
+    hookzof = rotator.parse_proxy_list("1.2.3.5:1080\n", 'https://raw.githubusercontent.com/hookzof/socks5_list/master/proxy.txt')
     https = rotator.parse_proxy_list("2.3.4.5:443\n", 'https://example.test/protocols/https.txt')
     http = rotator.parse_proxy_list("3.4.5.6:8080\n", 'https://example.test/protocols/http.txt')
 
     assert_equal ['socks5h://1.2.3.4:1080'], socks
+    assert_equal ['socks5h://1.2.3.5:1080'], hookzof
     assert_equal ['https://2.3.4.5:443'], https
     assert_equal ['http://3.4.5.6:8080'], http
   end

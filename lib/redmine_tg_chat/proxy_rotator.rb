@@ -602,6 +602,7 @@ module RedmineTgChat
 
     def inferred_scheme_for(source_url)
       filename = URI.parse(source_url).path.to_s.downcase
+      return 'socks5h' if filename.include?('/socks5_list/') && filename.end_with?('/proxy.txt')
       return 'socks5h' if filename.end_with?('socks5.txt') || filename.end_with?('socks5.txt/')
       return 'http' if filename.end_with?('/http.txt') || filename.end_with?('http.txt')
       return 'https' if filename.end_with?('/https.txt') || filename.end_with?('https.txt')
