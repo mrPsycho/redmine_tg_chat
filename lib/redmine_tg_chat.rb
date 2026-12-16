@@ -64,23 +64,23 @@ module RedmineTgChat
             Rails.application.executor.wrap do
               if Configuration.proxy_rotation_enabled? &&
                  TgChatProxyEntry.table_exists?
-                  rotator = ProxyRotator.new
-                  TgChatProxyEntry.active_entries.find_each do |entry|
-                    unless rotator.send(:probe_proxy, entry.proxy_url)
-                      entry.update_columns(status: 'failed', failure_count: entry.failure_count.to_i + 1,
-                                           last_failed_at: Time.current, last_checked_at: Time.current,
-                                           updated_at: Time.current)
-                    end
+                rotator = ProxyRotator.new
+                TgChatProxyEntry.active_entries.find_each do |entry|
+                  unless rotator.send(:probe_proxy, entry.proxy_url)
+                    entry.update_columns(status: 'failed', failure_count: entry.failure_count.to_i + 1,
+                                         last_failed_at: Time.current, last_checked_at: Time.current,
+                                         updated_at: Time.current)
                   end
-                  if TgChatProxyEntry.active_entries.count < 3
-                    if TgChatProxyEntry.maximum(:updated_at).blank? ||
-                       TgChatProxyEntry.maximum(:updated_at) < 10.minutes.ago
-                      rotator.refresh_lists!
-                    end
-                    rotator.find_working_proxy!(force_rotate: false)
+                end
+                if TgChatProxyEntry.active_entries.count < 3
+                  if TgChatProxyEntry.maximum(:updated_at).blank? ||
+                     TgChatProxyEntry.maximum(:updated_at) < 10.minutes.ago
+                    rotator.refresh_lists!
                   end
-                  OutboundSync.retry_unsynced!(since: 7.days.ago, limit: 50)
+                  rotator.find_working_proxy!(force_rotate: false)
+                end
               end
+              OutboundSync.retry_unsynced!(since: 7.days.ago, limit: 50)
             end
           rescue StandardError => e
             Rails.logger.warn(
