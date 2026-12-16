@@ -11,7 +11,9 @@ class ProxyRotatorTest < ActiveSupport::TestCase
     RedmineTgChat::Configuration.stub(:setting, nil) do
       assert_equal [
         'https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt',
+        'https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt',
         'https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/socks5/data.txt',
+        'https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/http/data.txt',
         'https://raw.githubusercontent.com/vakhov/fresh-proxy-list/master/socks5.txt',
         'https://raw.githubusercontent.com/vakhov/fresh-proxy-list/master/http.txt',
         'https://raw.githubusercontent.com/vakhov/fresh-proxy-list/master/https.txt'

@@ -104,12 +104,12 @@ module RedmineTgChat
             next_position += 1
             entry.save!
             added += 1
+          elsif entry.status == 'failed' &&
+                (entry.last_checked_at.blank? || entry.last_checked_at < 20.minutes.ago)
+            entry.update_columns(status: 'unchecked', failure_count: 0,
+                                 last_checked_at: nil, last_error: nil, updated_at: Time.current)
           end
         end
-
-        stale_time = 1.hour.ago
-        TgChatProxyEntry.failed_entries.where('last_failed_at IS NULL OR last_failed_at < ?', stale_time)
-                           .update_all(status: 'unchecked', updated_at: Time.current)
 
         fetched_urls = discovered.keys
         TgChatProxyEntry.where.not(proxy_url: fetched_urls).where.not(status: 'active').delete_all if fetched_urls.any?
@@ -387,14 +387,16 @@ module RedmineTgChat
       scanned = 0
       first_winner = nil
       while scanned < proxy_max_candidates
-        candidates = TgChatProxyEntry.unchecked_entries.ordered_candidates.limit(24).to_a
+        candidates = TgChatProxyEntry.unchecked_entries.ordered_candidates.limit(16).to_a
         if candidates.empty?
-          candidates = TgChatProxyEntry.failed_entries.ordered_candidates.limit(24).to_a
+          candidates = TgChatProxyEntry.failed_entries
+                                       .order(last_checked_at: :asc, position: :asc, id: :asc)
+                                       .limit(16).to_a
           candidates.each { |entry| entry.update_columns(status: 'unchecked', updated_at: Time.current) }
         end
         break if candidates.empty?
 
-        batch_limit = [24, proxy_max_candidates - scanned].min
+        batch_limit = [16, proxy_max_candidates - scanned].min
         candidates = candidates.first(batch_limit)
         results = probe_batch(candidates)
         scanned += candidates.length
@@ -617,7 +619,7 @@ module RedmineTgChat
     end
 
     def probe_batch(candidates)
-      workers = candidates.first(24).map do |entry|
+      workers = candidates.first(16).map do |entry|
         thread = Thread.new do
           started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
           begin

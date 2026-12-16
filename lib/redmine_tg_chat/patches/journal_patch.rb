@@ -11,7 +11,6 @@ module RedmineTgChat
 
       def tg_chat_enqueue_journal_sync
         return if RedmineTgChat::SyncContext.suppressed?
-        return if respond_to?(:private_notes?) && private_notes?
         return unless journalized_type == 'Issue'
 
         TgChatSyncJournalJob.perform_later(id)

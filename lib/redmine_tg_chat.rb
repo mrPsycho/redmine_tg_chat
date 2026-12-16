@@ -64,12 +64,22 @@ module RedmineTgChat
             Rails.application.executor.wrap do
               if Configuration.proxy_rotation_enabled? &&
                  TgChatProxyEntry.table_exists?
-                active_count = TgChatProxyEntry.active_entries.count
-                newest = TgChatProxyEntry.active_entries.maximum(:updated_at)
-                stale = newest.blank? || newest < 15.minutes.ago
-                if active_count < 3 || stale
-                  ProxyRotator.new.find_working_proxy!(force_rotate: false)
-                end
+                  rotator = ProxyRotator.new
+                  TgChatProxyEntry.active_entries.find_each do |entry|
+                    unless rotator.send(:probe_proxy, entry.proxy_url)
+                      entry.update_columns(status: 'failed', failure_count: entry.failure_count.to_i + 1,
+                                           last_failed_at: Time.current, last_checked_at: Time.current,
+                                           updated_at: Time.current)
+                    end
+                  end
+                  if TgChatProxyEntry.active_entries.count < 3
+                    if TgChatProxyEntry.maximum(:updated_at).blank? ||
+                       TgChatProxyEntry.maximum(:updated_at) < 10.minutes.ago
+                      rotator.refresh_lists!
+                    end
+                    rotator.find_working_proxy!(force_rotate: false)
+                  end
+                  OutboundSync.retry_unsynced!(since: 7.days.ago, limit: 50)
               end
             end
           rescue StandardError => e
@@ -78,7 +88,7 @@ module RedmineTgChat
               "#{TelegramClient.safe_error_message(e)}"
             )
           ensure
-            sleep 900
+            sleep 300
           end
         end
       end

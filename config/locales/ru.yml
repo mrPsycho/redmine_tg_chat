@@ -1,4 +1,7 @@
 ru:
+  text_redmine_tg_chat_private_note_badge: "\U0001F512 Приватная заметка"
+  text_redmine_tg_chat_reply_usage: "Использование: /reply <сообщение клиенту> (или ответьте /reply на сообщение)"
+  text_redmine_tg_chat_note_usage: "Использование: /note <внутреннее сообщение> (или ответьте /note на сообщение)"
   button_save: Сохранить
   field_issue: Задача
   field_project: Проект
