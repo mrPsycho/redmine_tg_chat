@@ -30,9 +30,12 @@ class TgChatAdminController < ApplicationController
     client.set_webhook(url: RedmineTgChat::Configuration.effective_webhook_url,
                        secret_token: secret)
     commands = [
+      { command: 'reply', description: 'Post a public reply to Redmine' },
+      { command: 'note', description: 'Save a private internal note' },
       { command: 'start_conversation', description: 'Start conversation mode' },
       { command: 'stop_conversation', description: 'Stop conversation mode' },
       { command: 'status', description: 'View or change issue status' },
+      { command: 'assign', description: 'View or change issue assignee' },
       { command: 'watch', description: 'Watch the issue' },
       { command: 'help', description: 'Show available commands' }
     ]
@@ -54,6 +57,8 @@ class TgChatAdminController < ApplicationController
     RedmineTgChat::Configuration.sync_bot_username!(client)
     client.delete_webhook(drop_pending_updates: false)
     commands = [
+      { command: 'reply', description: 'Post a public reply to Redmine' },
+      { command: 'note', description: 'Save a private internal note' },
       { command: 'start_conversation', description: 'Start conversation mode' },
       { command: 'stop_conversation', description: 'Stop conversation mode' },
       { command: 'status', description: 'View or change issue status' },

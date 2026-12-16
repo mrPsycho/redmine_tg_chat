@@ -26,6 +26,7 @@ module RedmineTgChat
     end
 
     def issue_message(issue)
+      private_badge = issue.respond_to?(:is_private?) && issue.is_private? ? '🔒 <b>Private issue</b> ' : ''
       title = escape(issue.subject.to_s.strip)
       author = escape(issue.author&.name)
       project = escape(issue.project&.name)
@@ -35,7 +36,7 @@ module RedmineTgChat
       assignee = escape(issue.assigned_to&.name)
       link = escape(issue_url(issue))
 
-      lines = ["<b><a href=\"#{link}\">##{issue.id}: #{title}</a></b>"]
+      lines = ["#{private_badge}<b><a href=\"#{link}\">##{issue.id}: #{title}</a></b>"]
       lines << "Author: #{author}" if author.present?
       lines << "Project: #{project}" if project.present?
       lines << "Tracker: #{tracker}" if tracker.present?
@@ -50,7 +51,8 @@ module RedmineTgChat
     def journal_message(journal)
       issue = journal.issue
       author = escape(journal.user&.name || 'Unknown')
-      lines = ["<b>#{author}</b>"]
+      badge = journal.respond_to?(:private_notes?) && journal.private_notes? ? '🔒 <b>Private note</b> ' : ''
+      lines = ["#{badge}<b>#{author}</b>"]
 
       changes = journal.details.reject { |detail| detail.property == 'attachment' }.map do |detail|
         old_value = detail.old_value.to_s

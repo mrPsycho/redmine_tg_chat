@@ -151,8 +151,11 @@ The value is normalized and linked to `TgChatUserMapping`, allowing `/watch` and
 | --- | --- |
 | `/start_conversation` | Start sending messages from the linked Telegram topic to the Redmine issue as comments. |
 | `/stop_conversation` | Pause sending Telegram topic messages to Redmine. |
+| `/reply <text>` | Post a public comment to the issue, with optional attachments or a replied-to message. |
+| `/note <text>` | Post a private internal Redmine note, with optional attachments or a replied-to message. |
 | `/status` | Show the issue's current status and statuses allowed for the sender. |
 | `/status <value>` | Change the issue status when the value is allowed. |
+| `/assign [target]` | Show the assignee and assignable users, or assign `me`, a user, or `none`. |
 | `/watch` | Add the mapped Redmine user as a watcher on the issue. |
 | `/help` | Show the command summary. |
 

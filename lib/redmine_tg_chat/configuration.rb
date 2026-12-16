@@ -4,13 +4,17 @@ module RedmineTgChat
   module Configuration
     DEFAULT_PROXY_LIST_URLS = <<~PROXY_URLS.freeze
       https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt
+      https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt
       https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/socks5/data.txt
+      https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/http/data.txt
       https://raw.githubusercontent.com/vakhov/fresh-proxy-list/master/socks5.txt
       https://raw.githubusercontent.com/vakhov/fresh-proxy-list/master/http.txt
       https://raw.githubusercontent.com/vakhov/fresh-proxy-list/master/https.txt
     PROXY_URLS
 
     LEGACY_PROXY_LIST_URLS = [
+      'https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt',
+      'https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/socks5/data.txt',
       'https://raw.githubusercontent.com/iplocate/free-proxy-list/main/protocols/socks5.txt',
       'https://raw.githubusercontent.com/iplocate/free-proxy-list/main/all-proxies.txt',
       'https://raw.githubusercontent.com/iplocate/free-proxy-list/refs/heads/main/all-proxies.txt'

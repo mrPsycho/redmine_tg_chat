@@ -27,9 +27,9 @@ module RedmineTgChat
       unless TgChatSyncedMessage.exists?(issue_id: issue.id, journal_id: nil,
                                          attachment_id: nil,
                                          direction: 'redmine_to_telegram')
-        sent = client.send_message(chat_id: topic.chat_id,
-                                   text: Formatter.issue_message(issue),
-                                   message_thread_id: topic.message_thread_id)
+        sent = send_message_with_topic_recovery(client, topic, subscription, issue,
+                                                Formatter.issue_message(issue))
+        return unless sent
         record_message(issue: issue, topic: topic, direction: 'redmine_to_telegram',
                        telegram_message_id: sent['message_id'])
       end
@@ -43,6 +43,12 @@ module RedmineTgChat
          e.description.to_s.include?('file must be non-empty')
         raise TelegramClient::ApiError.new(400, e.description, retryable: true)
       end
+      if topic_deleted_error?(e)
+        subscription = TgChatProjectSubscription.for_project(topic.issue.project)
+        fresh_topic = recreate_topic_for_deleted_topic(client, topic, subscription, topic.issue) if subscription
+        raise unless fresh_topic
+        return send_attachment(client, fresh_topic, attachment, journal: journal)
+      end
       raise if e.retryable?
       if e.error_code.to_i == 400 && e.description.to_s.include?('not enough rights')
         Rails.logger.error(
@@ -54,10 +60,15 @@ module RedmineTgChat
         Rails.logger.warn("[redmine_tg_chat] outbound issue sync failed (#{e.error_code}): #{e.description}")
       end
       nil
-    rescue StandardError => e
-      raise if e.is_a?(Net::OpenTimeout) || e.is_a?(Net::ReadTimeout) ||
-               e.is_a?(Errno::ECONNREFUSED) || e.is_a?(Errno::ECONNRESET) ||
-               e.is_a?(RedmineTgChat::Socks5HTTP::ProxyError)
+    rescue Net::OpenTimeout, Net::ReadTimeout, Errno::ECONNREFUSED, Errno::ECONNRESET,
+           Errno::EHOSTUNREACH, Errno::ENETUNREACH, Errno::ETIMEDOUT, Errno::EPIPE,
+           EOFError, SocketError, OpenSSL::SSL::SSLError, Net::HTTPFatalError,
+           Net::HTTPClientException, Net::HTTPError, IOError,
+           RedmineTgChat::Socks5HTTP::ProxyError,
+           RedmineTgChat::TelegramClient::ApiError => e
+      raise e
+    rescue RuntimeError => e
+      raise if e.message.to_s.include?('No working proxy')
       Rails.logger.error(
         "[redmine_tg_chat] unexpected outbound issue sync failure: " \
         "#{TelegramClient.safe_error_message(e)}"
@@ -70,7 +81,8 @@ module RedmineTgChat
     def sync_journal(journal_id)
       journal = Journal.find_by(id: journal_id)
       return unless journal
-      return if SyncContext.suppressed? || journal.private_notes? || journal.journalized_type != 'Issue'
+      return if SyncContext.suppressed? || journal.journalized_type != 'Issue'
+      return unless journal.respond_to?(:issue)
 
       issue = journal.issue
       return unless issue
@@ -103,9 +115,11 @@ module RedmineTgChat
 
       unless TgChatSyncedMessage.exists?(issue_id: issue.id, journal_id: journal.id,
                                          direction: 'redmine_to_telegram')
-        sent = client.send_message(chat_id: topic.chat_id,
-                                   text: Formatter.journal_message(journal),
-                                   message_thread_id: topic.message_thread_id)
+        text = Formatter.journal_message(journal).to_s.strip
+        text = "📎 Attachment added by #{journal.user&.name || 'Unknown'}" if text.blank? ||
+          !text.match?(/[[:alnum:][:punct:]]/)
+        sent = send_message_with_topic_recovery(client, topic, subscription, issue, text)
+        return unless sent
         record_message(issue: issue, topic: topic, journal: journal,
                        direction: 'redmine_to_telegram',
                        telegram_message_id: sent['message_id'])
@@ -138,6 +152,63 @@ module RedmineTgChat
       nil
     rescue ActiveRecord::RecordNotFound
       nil
+    rescue Net::OpenTimeout, Net::ReadTimeout, Errno::ECONNREFUSED, Errno::ECONNRESET,
+           Errno::EHOSTUNREACH, Errno::ENETUNREACH, Errno::ETIMEDOUT, Errno::EPIPE,
+           EOFError, SocketError, OpenSSL::SSL::SSLError, Net::HTTPFatalError,
+           Net::HTTPClientException, Net::HTTPError, IOError,
+           RedmineTgChat::Socks5HTTP::ProxyError,
+           RedmineTgChat::TelegramClient::ApiError => e
+      raise e
+    rescue RuntimeError => e
+      raise if e.message.to_s.include?('No working proxy')
+      Rails.logger.warn("[redmine_tg_chat] unexpected outbound journal sync failure: #{TelegramClient.safe_error_message(e)}")
+      nil
+    end
+
+    def topic_deleted_error?(error)
+      return false unless error.is_a?(TelegramClient::ApiError)
+      return false unless error.error_code.to_i == 400
+      description = error.description.to_s.upcase
+      description.include?('MESSAGE THREAD NOT FOUND') ||
+        description.include?('TOPIC_DELETED') ||
+        description.include?('TOPIC_CLOSED')
+    end
+
+    def recreate_topic_for_deleted_topic(client, topic, subscription, issue)
+      topic.destroy!
+      result = client.create_forum_topic(chat_id: subscription.chat_id,
+                                         name: Formatter.topic_title(issue))
+      thread_id = result['message_thread_id']
+      return nil unless thread_id
+      TgChatIssueTopic.create!(issue: issue, project: issue.project,
+                               chat_id: subscription.chat_id,
+                               message_thread_id: thread_id,
+                               conversation_active: Configuration.default_conversation_active?)
+    rescue StandardError
+      nil
+    end
+
+    def send_message_with_topic_recovery(client, topic, subscription, issue, text)
+      text = text.to_s.strip
+      text = '📎 Attachment added' if text.blank?
+      client.send_message(chat_id: topic.chat_id, text: text,
+                          message_thread_id: topic.message_thread_id)
+    rescue TelegramClient::ApiError => e
+      raise unless topic_deleted_error?(e)
+      if e.description.to_s.upcase.include?('TOPIC_CLOSED')
+        begin
+          client.reopen_forum_topic(chat_id: topic.chat_id,
+                                    message_thread_id: topic.message_thread_id)
+          return client.send_message(chat_id: topic.chat_id, text: text,
+                                     message_thread_id: topic.message_thread_id)
+        rescue NoMethodError, StandardError
+        end
+      end
+      fresh_topic = recreate_topic_for_deleted_topic(client, topic, subscription, issue)
+      raise unless fresh_topic
+      topic = fresh_topic
+      client.send_message(chat_id: topic.chat_id, text: text,
+                          message_thread_id: topic.message_thread_id)
     end
 
     def topic_name_changed?(journal)
@@ -208,6 +279,7 @@ module RedmineTgChat
 
     def record_message(issue:, topic:, direction:, telegram_message_id:, journal: nil, attachment: nil)
       return unless telegram_message_id
+      return unless issue.is_a?(Issue)
 
       TgChatSyncedMessage.create(
         issue: issue,
@@ -218,6 +290,58 @@ module RedmineTgChat
         telegram_message_id: telegram_message_id,
         direction: direction
       )
+    end
+
+    def retry_unsynced!(since: 7.days.ago, limit: 50)
+      delivered = 0
+      TgChatProjectSubscription.where(enabled: true).find_each do |subscription|
+        break if delivered >= limit
+        project = subscription.project
+        next unless project&.module_enabled?(:redmine_tg_chat)
+        cutoff = [subscription.created_at, since].compact.max
+
+        Issue.where(project_id: project.id).where('created_on >= ?', cutoff).find_each do |issue|
+          break if delivered >= limit
+          synced = TgChatSyncedMessage.exists?(
+            issue_id: issue.id, journal_id: nil, attachment_id: nil,
+            direction: 'redmine_to_telegram'
+          )
+          unless synced
+            before_count = TgChatSyncedMessage.where(issue_id: issue.id, direction: 'redmine_to_telegram').count
+            begin
+              sync_new_issue(issue.id)
+            rescue StandardError => e
+              Rails.logger.warn("[redmine_tg_chat] catch-up issue ##{issue.id} failed: #{TelegramClient.safe_error_message(e)}")
+            end
+            after_count = TgChatSyncedMessage.where(issue_id: issue.id, direction: 'redmine_to_telegram').count
+            delivered += 1 if after_count > before_count
+          end
+        end
+
+        Journal.where(journalized_type: 'Issue', created_on: cutoff..Time.current)
+               .includes(:issue).order(created_on: :asc, id: :asc).find_each do |journal|
+          break if delivered >= limit
+          next unless journal.issue&.project_id == project.id
+          next if TgChatSyncedMessage.exists?(journal_id: journal.id,
+                                               direction: 'telegram_to_redmine')
+          next if TgChatSyncedMessage.exists?(issue_id: journal.issue_id, journal_id: journal.id,
+                                               direction: 'redmine_to_telegram')
+          before_count = TgChatSyncedMessage.where(journal_id: journal.id,
+                                                   direction: 'redmine_to_telegram').count
+          begin
+            sync_journal(journal.id)
+          rescue StandardError => e
+            Rails.logger.warn("[redmine_tg_chat] catch-up journal ##{journal.id} failed: #{TelegramClient.safe_error_message(e)}")
+          end
+          after_count = TgChatSyncedMessage.where(journal_id: journal.id,
+                                                  direction: 'redmine_to_telegram').count
+          delivered += 1 if after_count > before_count
+        end
+      end
+      delivered
+    rescue StandardError => e
+      Rails.logger.warn("[redmine_tg_chat] retry_unsynced! failed: #{TelegramClient.safe_error_message(e)}")
+      delivered
     end
   end
 end

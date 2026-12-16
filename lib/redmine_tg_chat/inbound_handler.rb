@@ -61,7 +61,7 @@ module RedmineTgChat
       return if from['is_bot'] == true || from[:is_bot] == true
 
       text = message['text'] || message[:text] || message['caption'] || message[:caption]
-      command_match = text.to_s.strip.match(%r{\A/(start_conversation|stop_conversation|status|watch|help)(?:@([^\s]+))?(?:\s+(.*))?\z}mi)
+      command_match = text.to_s.strip.match(%r{\A/(start_conversation|stop_conversation|reply|note|status|assign|watch|help)(?:@([^\s]+))?(?:\s+(.*))?\z}mi)
 
       if command_match
         command = command_match[1].downcase
@@ -74,13 +74,19 @@ module RedmineTgChat
           start_conversation(topic, issue, chat_id, thread_id)
         when 'stop_conversation'
           stop_conversation(topic, issue, chat_id, thread_id)
+        when 'reply'
+          reply_command(topic, issue, from, args, message, chat_id, thread_id)
+        when 'note'
+          note_command(topic, issue, from, args, message, chat_id, thread_id)
         when 'status'
-          status_command(topic, issue, from, args, chat_id, thread_id)
+          status_command(topic, issue, from, args, chat_id, thread_id, telegram_message_id)
+        when 'assign'
+          assign_command(topic, issue, from, args, chat_id, thread_id, telegram_message_id)
         when 'watch'
           watch_command(topic, issue, from, chat_id, thread_id)
         when 'help'
           send_reply(topic, chat_id, thread_id,
-                     'Commands: /start_conversation, /stop_conversation, /status [value], /watch')
+                     'Commands: /reply, /note, /start_conversation, /stop_conversation, /status, /assign, /watch, /help')
         end
         return
       end
@@ -102,7 +108,62 @@ module RedmineTgChat
                  "Conversation mode paused. Messages in this topic will no longer be sent to Redmine issue ##{issue.id}.")
     end
 
-    def status_command(topic, issue, from, value, chat_id, thread_id)
+    def reply_command(topic, issue, from, args, message, chat_id, thread_id)
+      create_explicit_journal(topic, issue, from, args, message, false, chat_id, thread_id)
+    end
+
+    def note_command(topic, issue, from, args, message, chat_id, thread_id)
+      create_explicit_journal(topic, issue, from, args, message, true, chat_id, thread_id)
+    end
+
+    def create_explicit_journal(topic, issue, from, args, message, private_note, chat_id, thread_id)
+      replied = message['reply_to_message'] || message[:reply_to_message] || {}
+      text = args.to_s.strip
+      if text.blank? && replied.present?
+        text = (replied['text'] || replied[:text] || replied['caption'] || replied[:caption]).to_s.strip
+        message = replied if extract_attachments(replied).present?
+      end
+      attachments = extract_attachments(message)
+      if text.blank? && attachments.empty?
+        hint = private_note ? 'Usage: /note <internal message> (or reply to a message with /note)' :
+                              'Usage: /reply <message to client> (or reply to a message with /reply)'
+        send_reply(topic, chat_id, thread_id, hint)
+        return
+      end
+
+      user = mapped_user(from) || Configuration.fallback_bot_user
+      sender = sender_label(from)
+      note = text.presence || (attachments.present? ? 'Attachment shared via Telegram' : nil)
+      note = "#{note}\n[Telegram: #{sender}]".strip unless text.blank?
+      begin
+        SyncContext.suppress_redmine_to_telegram do
+          journal = issue.init_journal(user, note)
+          journal.private_notes = true if private_note && journal.respond_to?(:private_notes=)
+          attachments.each do |upload|
+            attachment = create_attachment(issue, user, upload)
+            if attachment
+              journal.journalize_attachment(attachment, :added) if journal.respond_to?(:journalize_attachment)
+            end
+          end
+          issue.save!
+        end
+        created_journal = issue.current_journal rescue issue.journals.reorder(id: :desc).first rescue nil
+        telegram_message_id = message['message_id'] || message[:message_id]
+        record_synced_message(issue, topic, telegram_message_id, journal: created_journal)
+        if private_note
+          send_reply(topic, chat_id, thread_id,
+                     "🔒 Private note saved to Redmine issue ##{issue.id}.")
+        else
+          send_reply(topic, chat_id, thread_id,
+                     "Public reply posted to Redmine issue ##{issue.id}.")
+        end
+      rescue StandardError => e
+        Rails.logger.warn("[redmine_tg_chat] explicit Telegram journal failed: #{e.class}: #{e.message}")
+        send_reply(topic, chat_id, thread_id, 'Failed to save the message to Redmine.')
+      end
+    end
+
+    def status_command(topic, issue, from, value, chat_id, thread_id, telegram_message_id = nil)
       mapped_user = mapped_user(from)
       author_user = mapped_user || Configuration.fallback_bot_user
 
@@ -127,6 +188,8 @@ module RedmineTgChat
           issue.status = target
           issue.save!
         end
+        created_journal = issue.current_journal rescue nil
+        record_synced_message(issue, topic, telegram_message_id, journal: created_journal)
         send_reply(topic, chat_id, thread_id, "Issue ##{issue.id} status changed to #{target.name}.")
       rescue StandardError => e
         Rails.logger.warn("[redmine_tg_chat] status update failed: #{e.class}: #{e.message}")
@@ -145,6 +208,69 @@ module RedmineTgChat
 
       issue.add_watcher(user) unless issue.watcher_user_ids.include?(user.id)
       send_reply(topic, chat_id, thread_id, "#{sender_label(from)} is now watching issue ##{issue.id}.")
+    end
+
+    def assign_command(topic, issue, from, target, chat_id, thread_id, telegram_message_id = nil)
+      users = begin
+        issue.assignable_users.to_a
+      rescue StandardError
+        []
+      end
+
+      if target.blank?
+        current = begin
+          issue.assigned_to&.name
+        rescue StandardError
+          nil
+        end
+        hint = users.map(&:name).join(', ').presence || 'none'
+        send_reply(topic, chat_id, thread_id,
+                   "Current assignee: #{current || 'Unassigned'}. Assignable users: #{hint}")
+        return
+      end
+
+      target_user = if %w[none clear unassign -].include?(target.downcase)
+                      nil
+                    elsif target.downcase == 'me'
+                      mapped_user(from)
+                      unless mapped_user(from)
+                        send_reply(topic, chat_id, thread_id,
+                                   'Set your Telegram username in Redmine under My account -> Preferences before using /assign me.')
+                        return
+                      end
+                      mapped_user(from)
+                    else
+                      find_assignable_user(users, target)
+                    end
+
+      if target.downcase != 'none' && !%w[clear unassign -].include?(target.downcase) &&
+         target.downcase != 'me' && target_user.nil?
+        hint = users.map(&:name).join(', ').presence || 'none'
+        send_reply(topic, chat_id, thread_id, "Could not match assignee #{Formatter.escape(target)}. Assignable users: #{hint}")
+        return
+      end
+
+      if target_user && users.present? && !users.any? { |user| user.id == target_user.id }
+        send_reply(topic, chat_id, thread_id,
+                   "#{target_user.name} is not assignable to issue ##{issue.id}.")
+        return
+      end
+
+      author = mapped_user(from) || Configuration.fallback_bot_user
+      begin
+        SyncContext.suppress_redmine_to_telegram do
+          issue.init_journal(author, "Assignee changed via Telegram by #{sender_label(from)}")
+          issue.assigned_to = target_user
+          issue.save!
+        end
+        created_journal = issue.current_journal rescue nil
+        record_synced_message(issue, topic, telegram_message_id, journal: created_journal)
+        send_reply(topic, chat_id, thread_id,
+                   "Issue ##{issue.id} assigned to #{target_user&.name || 'nobody'}.")
+      rescue StandardError => e
+        Rails.logger.warn("[redmine_tg_chat] assign update failed: #{e.class}: #{e.message}")
+        send_reply(topic, chat_id, thread_id, 'Failed to assign the issue.')
+      end
     end
 
     def sync_conversation_message(topic, issue, message, from, text, telegram_message_id)
@@ -182,11 +308,12 @@ module RedmineTgChat
           issue.save!
         end
 
-        record_synced_message(issue, topic, telegram_message_id)
+        created_journal = issue.current_journal rescue nil
+        record_synced_message(issue, topic, telegram_message_id, journal: created_journal)
         created_attachment_ids.each do |attachment_id|
           attachment = Attachment.find_by(id: attachment_id)
           if attachment
-            record_synced_message(issue, topic, telegram_message_id, attachment: attachment)
+            record_synced_message(issue, topic, telegram_message_id, attachment: attachment, journal: created_journal)
           end
         end
       rescue StandardError => e
@@ -242,14 +369,48 @@ module RedmineTgChat
       nil
     end
 
-    def record_synced_message(issue, topic, telegram_message_id, attachment: nil)
+    def record_synced_message(issue, topic, telegram_message_id, attachment: nil, journal: nil)
       return unless telegram_message_id
+      return unless issue.is_a?(Issue)
 
-      TgChatSyncedMessage.create(issue: issue, attachment: attachment,
+      TgChatSyncedMessage.create(issue: issue, attachment: attachment, journal: journal,
                                  chat_id: topic.chat_id,
                                  message_thread_id: topic.message_thread_id,
                                  telegram_message_id: telegram_message_id,
                                  direction: 'telegram_to_redmine')
+    end
+
+    def find_assignable_user(users, target)
+      text = target.to_s.strip
+      return nil if text.blank?
+
+      exact_username = users.find do |user|
+        username = begin
+          TgChatUserMapping.find_by(user_id: user.id)&.telegram_username
+        rescue StandardError
+          nil
+        end
+        username.present? && "@#{username}".casecmp?(text) ||
+          username.present? && username.casecmp?(text.sub(/\A@/, ''))
+      end
+      return exact_username if exact_username
+
+      exact = users.find { |user| user.login.to_s.casecmp?(text) } if users.all? { |u| u.respond_to?(:login) }
+      return exact if exact
+
+      if text.match?(/\A\d+\z/)
+        by_id = users.find { |user| user.id.to_s == text }
+        return by_id if by_id
+      end
+
+      exact_name = users.find { |user| user.name.casecmp?(text) }
+      return exact_name if exact_name
+
+      matches = users.select do |user|
+        name = user.name.to_s.downcase
+        name.include?(text.downcase) || name.start_with?(text.downcase)
+      end
+      matches.one? ? matches.first : nil
     end
 
     def find_allowed_status(issue, author, value)
