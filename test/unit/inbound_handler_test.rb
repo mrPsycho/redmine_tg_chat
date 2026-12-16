@@ -5,7 +5,7 @@ class InboundHandlerTest < ActiveSupport::TestCase
 
   class FakeIssue
     attr_accessor :status
-    attr_reader :id, :journal_count, :journal_notes
+    attr_reader :id, :journal_count, :journal_notes, :journal_authors
 
     def initialize(status: Status.new(id: 1, name: 'New'), statuses: [])
       @id = 42
@@ -14,6 +14,7 @@ class InboundHandlerTest < ActiveSupport::TestCase
       @journal = nil
       @journal_count = 0
       @journal_notes = []
+      @journal_authors = []
     end
 
     def status=(value)
@@ -27,6 +28,7 @@ class InboundHandlerTest < ActiveSupport::TestCase
     def init_journal(author, note)
       @journal_count += 1
       @journal_notes << note
+      @journal_authors << author
       @journal = Struct.new(:details).new([])
       @journal.define_singleton_method(:journalize_attachment) do |_attachment, _action|
         true
@@ -167,6 +169,75 @@ class InboundHandlerTest < ActiveSupport::TestCase
 
     assert_not @topic.conversation_active?
     assert_equal 0, @issue.journal_count
+    client.verify
+  end
+
+  def test_reply_and_note_use_mapped_user_without_telegram_sender
+    user = Struct.new(:id, :anonymous?).new(12, false)
+    client = Minitest::Mock.new
+    client.expect :send_message, { 'message_id' => 20 }, [chat_id: '-1001', text: 'Public reply posted to Redmine issue #42.', message_thread_id: 100]
+    client.expect :send_message, { 'message_id' => 21 }, [chat_id: '-1001', text: '🔒 Private note saved to Redmine issue #42.', message_thread_id: 100]
+
+    TgChatUserMapping.stub(:find_user_by_telegram_username, user) do
+      with_topic_lookup do
+        RedmineTgChat::TelegramClient.stub(:new, client) do
+          RedmineTgChat::InboundHandler.process_update(message('/reply hello'))
+          RedmineTgChat::InboundHandler.process_update(message('/note internal'))
+        end
+      end
+    end
+
+    assert_equal ['hello', 'internal'], @issue.journal_notes
+    assert_equal [user, user], @issue.journal_authors
+    assert @issue.journal_notes.none? { |note| note.include?('[Telegram:') }
+    client.verify
+  end
+
+  def test_reply_and_note_use_fallback_with_telegram_sender
+    fallback = Struct.new(:id, :anonymous?).new(99, false)
+    client = Minitest::Mock.new
+    client.expect :send_message, { 'message_id' => 22 }, [chat_id: '-1001', text: 'Public reply posted to Redmine issue #42.', message_thread_id: 100]
+    client.expect :send_message, { 'message_id' => 23 }, [chat_id: '-1001', text: '🔒 Private note saved to Redmine issue #42.', message_thread_id: 100]
+
+    TgChatUserMapping.stub(:find_user_by_telegram_username, nil) do
+      RedmineTgChat::Configuration.stub(:fallback_bot_user, fallback) do
+        with_topic_lookup do
+          RedmineTgChat::TelegramClient.stub(:new, client) do
+            RedmineTgChat::InboundHandler.process_update(message('/reply hello'))
+            RedmineTgChat::InboundHandler.process_update(message('/note internal'))
+          end
+        end
+      end
+    end
+
+    assert_equal [
+      "hello\n[Telegram: Alice (@alice)]",
+      "internal\n[Telegram: Alice (@alice)]"
+    ], @issue.journal_notes
+    assert_equal [fallback, fallback], @issue.journal_authors
+    client.verify
+  end
+
+  def test_unknown_attachment_note_includes_telegram_sender
+    fallback = Struct.new(:id, :anonymous?).new(99, false)
+    client = Minitest::Mock.new
+    client.expect :send_message, { 'message_id' => 24 }, [chat_id: '-1001', text: '🔒 Private note saved to Redmine issue #42.', message_thread_id: 100]
+    attachment_message = message('/note', 'document' => { 'file_id' => 'd1', 'file_name' => 'spec.pdf', 'mime_type' => 'application/pdf' })
+
+    TgChatUserMapping.stub(:find_user_by_telegram_username, nil) do
+      RedmineTgChat::Configuration.stub(:fallback_bot_user, fallback) do
+        RedmineTgChat::InboundHandler.stub(:create_attachment, nil) do
+          with_topic_lookup do
+            RedmineTgChat::TelegramClient.stub(:new, client) do
+              RedmineTgChat::InboundHandler.process_update(attachment_message)
+            end
+          end
+        end
+      end
+    end
+
+    assert_equal ["Attachment shared via Telegram\n[Telegram: Alice (@alice)]"], @issue.journal_notes
+    assert_equal [fallback], @issue.journal_authors
     client.verify
   end
 

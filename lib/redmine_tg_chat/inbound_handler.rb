@@ -131,10 +131,10 @@ module RedmineTgChat
         return
       end
 
-      user = mapped_user(from) || Configuration.fallback_bot_user
-      sender = sender_label(from)
+      mapped = mapped_user(from)
+      user = mapped || Configuration.fallback_bot_user
       note = text.presence || (attachments.present? ? 'Attachment shared via Telegram' : nil)
-      note = "#{note}\n[Telegram: #{sender}]".strip unless text.blank?
+      note = "#{note}\n[Telegram: #{sender_label(from)}]".strip if mapped.nil? && note.present?
       begin
         SyncContext.suppress_redmine_to_telegram do
           journal = issue.init_journal(user, note)
