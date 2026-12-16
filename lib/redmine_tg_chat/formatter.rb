@@ -57,7 +57,10 @@ module RedmineTgChat
       changes = journal.details.reject { |detail| detail.property == 'attachment' }.map do |detail|
         old_value = detail.old_value.to_s
         new_value = detail.value.to_s
-        property = escape(detail.prop_key.to_s.presence || detail.property.to_s)
+        property_name = journal_detail_name(detail)
+        old_value = journal_detail_value(detail, old_value)
+        new_value = journal_detail_value(detail, new_value)
+        property = escape(property_name)
         if old_value.present? && new_value.present?
           "#{property}: #{escape(old_value)} -> #{escape(new_value)}"
         elsif new_value.present?
@@ -75,6 +78,46 @@ module RedmineTgChat
       lines << ''
       lines << "<a href=\"#{escape(issue_url(issue))}#note-#{journal.id}\">#note-#{journal.id}</a>"
       truncate_html(lines.join("\n"), 4096)
+    end
+
+    def journal_detail_name(detail)
+      key = detail.prop_key.to_s
+      names = {
+        'status_id' => 'Status',
+        'assigned_to_id' => 'Assignee',
+        'priority_id' => 'Priority',
+        'tracker_id' => 'Tracker',
+        'category_id' => 'Category',
+        'fixed_version_id' => 'Target version',
+        'subject' => 'Subject',
+        'project_id' => 'Project',
+        'done_ratio' => 'Done',
+        'estimated_hours' => 'Estimated time',
+        'spent_hours' => 'Spent time',
+        'start_date' => 'Start date',
+        'due_date' => 'Due date'
+      }
+      names[key] || names[detail.property.to_s] ||
+        key.presence || detail.property.to_s.presence || 'Change'
+    end
+
+    def journal_detail_value(detail, value)
+      return '' if value.blank?
+      key = detail.prop_key.to_s
+      klass = {
+        'status_id' => IssueStatus,
+        'assigned_to_id' => Principal,
+        'priority_id' => IssuePriority,
+        'tracker_id' => Tracker,
+        'category_id' => IssueCategory,
+        'fixed_version_id' => Version,
+        'project_id' => Project
+      }[key]
+      return "#{value}%" if key == 'done_ratio'
+      return value unless klass
+      klass.find_by(id: value.to_i)&.name.to_s.presence || value
+    rescue StandardError
+      value
     end
 
     def escape(value)

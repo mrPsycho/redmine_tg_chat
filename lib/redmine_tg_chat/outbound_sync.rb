@@ -12,6 +12,15 @@ module RedmineTgChat
       lock.synchronize { yield }
     end
 
+    def with_issue_lock(issue)
+      if issue.respond_to?(:with_lock)
+        issue.with_lock { yield }
+      else
+        yield
+      end
+    end
+    module_function :with_issue_lock
+
     def sync_new_issue(issue_id)
       with_sync_lock("issue:#{issue_id}") { sync_new_issue_locked(issue_id) }
     end
@@ -20,36 +29,38 @@ module RedmineTgChat
       issue = Issue.find_by(id: issue_id)
       return unless issue
 
-      subscription = TgChatProjectSubscription.for_project(issue.project)
-      return unless subscription&.enabled? && subscription.auto_create_topics?
-      return unless issue.project.module_enabled?(:redmine_tg_chat)
+      with_issue_lock(issue) do
+        subscription = TgChatProjectSubscription.for_project(issue.project)
+        return unless subscription&.enabled? && subscription.auto_create_topics?
+        return unless issue.project.module_enabled?(:redmine_tg_chat)
 
-      client = TelegramClient.new
-      topic = TgChatIssueTopic.find_by(issue_id: issue.id)
-      unless topic
-        result = client.create_forum_topic(chat_id: subscription.chat_id,
-                                           name: Formatter.topic_title(issue))
-        thread_id = result['message_thread_id']
-        return unless thread_id
+        client = TelegramClient.new
+        topic = TgChatIssueTopic.find_by(issue_id: issue.id)
+        unless topic
+          result = client.create_forum_topic(chat_id: subscription.chat_id,
+                                             name: Formatter.topic_title(issue))
+          thread_id = result['message_thread_id']
+          return unless thread_id
 
-        topic = TgChatIssueTopic.create!(issue: issue, project: issue.project,
-                                         chat_id: subscription.chat_id,
-                                         message_thread_id: thread_id,
-                                         conversation_active: Configuration.default_conversation_active?)
-      end
+          topic = TgChatIssueTopic.create!(issue: issue, project: issue.project,
+                                           chat_id: subscription.chat_id,
+                                           message_thread_id: thread_id,
+                                           conversation_active: Configuration.default_conversation_active?)
+        end
 
-      unless TgChatSyncedMessage.exists?(issue_id: issue.id, journal_id: nil,
-                                         attachment_id: nil,
-                                         direction: 'redmine_to_telegram')
-        sent = send_message_with_topic_recovery(client, topic, subscription, issue,
-                                                Formatter.issue_message(issue))
-        return unless sent
-        record_message(issue: issue, topic: topic, direction: 'redmine_to_telegram',
-                       telegram_message_id: sent['message_id'])
-      end
+        unless TgChatSyncedMessage.exists?(issue_id: issue.id, journal_id: nil,
+                                           attachment_id: nil,
+                                           direction: 'redmine_to_telegram')
+          sent = send_message_with_topic_recovery(client, topic, subscription, issue,
+                                                  Formatter.issue_message(issue))
+          return unless sent
+          record_message(issue: issue, topic: topic, direction: 'redmine_to_telegram',
+                         telegram_message_id: sent['message_id'])
+        end
 
-      issue.attachments.each do |attachment|
-        send_attachment(client, topic, attachment)
+        issue.attachments.each do |attachment|
+          send_attachment(client, topic, attachment)
+        end
       end
       nil
     rescue TelegramClient::ApiError => e
@@ -105,17 +116,18 @@ module RedmineTgChat
       issue = journal.issue
       return unless issue
 
-      subscription = TgChatProjectSubscription.for_project(issue.project)
-      return unless subscription&.enabled? && subscription.replicate_journals?
+      with_issue_lock(issue) do
+        subscription = TgChatProjectSubscription.for_project(issue.project)
+        return unless subscription&.enabled? && subscription.replicate_journals?
 
-      topic = TgChatIssueTopic.find_by(issue_id: issue.id)
-      if !topic && subscription.auto_create_topics?
-        sync_new_issue(issue.id)
         topic = TgChatIssueTopic.find_by(issue_id: issue.id)
-      end
-      return unless topic
+        if !topic && subscription.auto_create_topics?
+          sync_new_issue(issue.id)
+          topic = TgChatIssueTopic.find_by(issue_id: issue.id)
+        end
+        return unless topic
 
-      client = TelegramClient.new
+        client = TelegramClient.new
 
       if topic_name_changed?(journal)
         begin
@@ -159,6 +171,7 @@ module RedmineTgChat
             send_attachment(client, topic, attachment, journal: journal) unless delivered
           end
         end
+      end
       end
     rescue TelegramClient::ApiError => e
       if e.error_code.to_i == 400 &&
@@ -299,7 +312,7 @@ module RedmineTgChat
       return unless telegram_message_id
       return unless issue.is_a?(Issue)
 
-      TgChatSyncedMessage.create(
+      TgChatSyncedMessage.create!(
         issue: issue,
         journal: journal,
         attachment: attachment,
@@ -308,6 +321,8 @@ module RedmineTgChat
         telegram_message_id: telegram_message_id,
         direction: direction
       )
+    rescue ActiveRecord::RecordNotUnique
+      nil
     end
 
     def retry_unsynced!(since: 7.days.ago, grace_period: 60.seconds, limit: 50)
