@@ -23,6 +23,31 @@ class OutboundSyncTest < ActiveSupport::TestCase
     @issue = FakeIssue.new(id: 42, project: @project, attachments: [])
   end
 
+  def test_pending_sync_key_claim_skips_active_row_and_claims_stale_row
+    issue = Issue.first
+    skip 'No issue fixture available' unless issue
+    topic = FakeTopic.new(issue: issue, chat_id: '-1001', message_thread_id: 100)
+    key = "test:pending:#{issue.id}:#{SecureRandom.hex(4)}"
+
+    row = TgChatSyncedMessage.create!(
+      issue: issue, chat_id: topic.chat_id, direction: 'redmine_to_telegram',
+      sync_key: key, telegram_message_id: nil
+    )
+    row.update_column(:updated_at, 1.minute.ago)
+    claimed, = RedmineTgChat::OutboundSync.claim_sync_row(
+      sync_key: key, issue: issue, topic: topic, direction: 'redmine_to_telegram'
+    )
+    assert_not claimed
+
+    row.update_column(:updated_at, 3.minutes.ago)
+    claimed, = RedmineTgChat::OutboundSync.claim_sync_row(
+      sync_key: key, issue: issue, topic: topic, direction: 'redmine_to_telegram'
+    )
+    assert claimed
+  ensure
+    TgChatSyncedMessage.where(sync_key: key).delete_all if key
+  end
+
   def test_new_issue_creates_topic_first_message_and_initial_attachment
     attachment = Struct.new(:id, :diskfile, :filename, :content_type, :filesize, :image?) do
       def image?
