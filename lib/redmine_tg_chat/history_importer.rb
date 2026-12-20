@@ -354,7 +354,7 @@ module RedmineTgChat
               topic[:messages].drop(1).each do |msg|
                 next if msg[:text].blank? && msg[:media_rel_path].blank?
 
-                issue.reload
+                issue = issue.class.find(issue.id)
                 mapped_u, journal_label = resolve_user(from_name: msg[:from], from_id: msg[:from_id],
                                                        chat_id: chat_id, client: tg_client,
                                                        user_id_usernames: user_id_usernames, cache: cache)
@@ -382,16 +382,21 @@ module RedmineTgChat
                   nil
                 end
                 created_journal ||= issue.journals.reorder(id: :desc).first rescue nil
+                if created_journal && (!created_journal.respond_to?(:persisted?) || !created_journal.persisted?)
+                  created_journal = nil
+                end
                 created_journal.update_columns(created_on: msg[:date]) if created_journal && msg[:date] && created_journal.class.column_names.include?('created_on')
 
-                TgChatSyncedMessage.create!(issue: issue, journal: created_journal,
-                                            chat_id: chat_id, message_thread_id: topic[:thread_id],
-                                            telegram_message_id: msg[:id], direction: 'telegram_to_redmine',
-                                            sync_key: "in:#{chat_id}:#{msg[:id]}:att:0")
+                unless msg[:id] && TgChatSyncedMessage.exists?(telegram_message_id: msg[:id])
+                  TgChatSyncedMessage.create!(issue: issue, journal: created_journal,
+                                              chat_id: chat_id, message_thread_id: topic[:thread_id],
+                                              telegram_message_id: msg[:id], direction: 'telegram_to_redmine',
+                                              sync_key: "in:#{chat_id}:#{msg[:id]}:att:0")
+                end
               end
 
               close_time = topic[:closed_at] || topic[:messages].last&.dig(:date) || first_time
-              issue.reload
+              issue = issue.class.find(issue.id)
               issue.init_journal(Configuration.fallback_bot_user, "Imported closed Telegram topic ##{topic[:thread_id]}")
               issue.status = closed_status
               issue.save!
@@ -401,6 +406,9 @@ module RedmineTgChat
                 nil
               end
               closing_journal ||= issue.journals.reorder(id: :desc).first rescue nil
+              if closing_journal && (!closing_journal.respond_to?(:persisted?) || !closing_journal.persisted?)
+                closing_journal = nil
+              end
               closing_journal.update_columns(created_on: close_time) if closing_journal && closing_journal.class.column_names.include?('created_on')
 
               TgChatSyncedMessage.create!(issue: issue, journal: closing_journal,
