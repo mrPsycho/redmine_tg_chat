@@ -72,6 +72,18 @@ module RedmineTgChat
                  read_timeout: 20)
     end
 
+    def close_forum_topic(chat_id:, message_thread_id:)
+      api_request('closeForumTopic', { chat_id: chat_id, message_thread_id: message_thread_id }, read_timeout: 20)
+    end
+
+    def reopen_forum_topic(chat_id:, message_thread_id:)
+      api_request('reopenForumTopic', { chat_id: chat_id, message_thread_id: message_thread_id }, read_timeout: 20)
+    end
+
+    def delete_forum_topic(chat_id:, message_thread_id:)
+      api_request('deleteForumTopic', { chat_id: chat_id, message_thread_id: message_thread_id }, read_timeout: 20)
+    end
+
     def send_message(chat_id:, text:, message_thread_id: nil, parse_mode: 'HTML', disable_web_page_preview: true)
       params = { chat_id: chat_id, text: text.to_s, parse_mode: parse_mode,
                  disable_web_page_preview: disable_web_page_preview }

@@ -22,6 +22,8 @@ en:
   label_redmine_tg_chat_fallback_user: Fallback telegram_bot Redmine User
   label_redmine_tg_chat_default_conversation: Mirror all Telegram messages automatically (without /start_conversation)
   text_redmine_tg_chat_default_conversation_hint: Leave unchecked to sync only messages between /start_conversation and /stop_conversation.
+  label_redmine_tg_chat_autodelete_closed_topics_days: Auto-delete closed topics in Telegram after (days)
+  text_redmine_tg_chat_autodelete_closed_topics_days_hint: Leave blank or 0 to keep closed topics forever. When set, closed topics are deleted only in Telegram while Redmine issues stay closed.
   label_redmine_tg_chat_receive_mode: Receive mode
   option_redmine_tg_chat_receive_polling: Polling (via proxy / outbound)
   option_redmine_tg_chat_receive_webhook: Webhook (inbound HTTPS)

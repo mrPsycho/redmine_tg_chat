@@ -60,6 +60,19 @@ module RedmineTgChat
       from = message['from'] || message[:from] || {}
       return if from['is_bot'] == true || from[:is_bot] == true
 
+      if message.key?('forum_topic_closed') || message.key?(:forum_topic_closed)
+        if topic.respond_to?(:closed_at) && topic.closed_at.nil?
+          topic.update_columns(closed_at: Time.current, updated_at: Time.current)
+        end
+        return
+      end
+      if message.key?('forum_topic_reopened') || message.key?(:forum_topic_reopened)
+        if topic.respond_to?(:closed_at) && topic.closed_at.present? && !TopicLifecycle.issue_closed?(issue)
+          topic.update_columns(closed_at: nil, updated_at: Time.current)
+        end
+        return
+      end
+
       text = message['text'] || message[:text] || message['caption'] || message[:caption]
       command_match = text.to_s.strip.match(%r{\A/(start_conversation|stop_conversation|reply|note|status|assign|watch|help)(?:@([^\s]+))?(?:\s+(.*))?\z}mi)
 
@@ -191,6 +204,7 @@ module RedmineTgChat
         created_journal = issue.current_journal rescue nil
         record_synced_message(issue, topic, telegram_message_id, journal: created_journal)
         send_reply(topic, chat_id, thread_id, "Issue ##{issue.id} status changed to #{target.name}.")
+        TopicLifecycle.sync_issue_closure_state(issue, topic: topic)
       rescue StandardError => e
         Rails.logger.warn("[redmine_tg_chat] status update failed: #{e.class}: #{e.message}")
         send_reply(topic, chat_id, thread_id,

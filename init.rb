@@ -18,6 +18,7 @@ Redmine::Plugin.register :redmine_tg_chat do
     'proxy_probe_timeout' => '4',
     'proxy_max_candidates_per_scan' => '40',
     'default_conversation_active' => '0',
+    'autodelete_closed_topics_days' => '',
     'receive_mode' => 'polling'
   }, partial: 'settings/redmine_tg_chat'
 

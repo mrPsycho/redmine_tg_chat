@@ -5,6 +5,16 @@ module RedmineTgChat
 
     module_function
 
+    def topic_autodeleted_for_closed_issue?(topic, issue)
+      topic.respond_to?(:telegram_deleted_at) && topic.telegram_deleted_at.present? &&
+        TopicLifecycle.issue_closed?(issue)
+    end
+
+    def originated_from_telegram_import?(issue)
+      TgChatSyncedMessage.exists?(issue_id: issue.id, journal_id: nil,
+                                  direction: 'telegram_to_redmine')
+    end
+
     def with_sync_lock(key)
       lock = @sync_locks_mutex.synchronize do
         @sync_locks[key] ||= Mutex.new
@@ -26,6 +36,14 @@ module RedmineTgChat
 
       client = TelegramClient.new
       topic = TgChatIssueTopic.find_by(issue_id: issue.id)
+      return if topic && topic_autodeleted_for_closed_issue?(topic, issue)
+      return if originated_from_telegram_import?(issue)
+
+      if topic && topic.respond_to?(:telegram_deleted_at) && topic.telegram_deleted_at.present?
+        topic = recreate_topic_for_deleted_topic(client, topic, subscription, issue)
+        return unless topic
+      end
+
       unless topic
         result = client.create_forum_topic(chat_id: subscription.chat_id,
                                            name: Formatter.topic_title(issue))
@@ -55,10 +73,14 @@ module RedmineTgChat
                                            Formatter.issue_message(issue))
         end
       end
-      return unless sent
+      return unless delivered || sent
 
       issue.attachments.each do |attachment|
         send_attachment(client, topic, attachment)
+      end
+
+      if TopicLifecycle.issue_closed?(issue)
+        TopicLifecycle.sync_issue_closure_state(issue, topic: topic, client: client)
       end
       nil
     rescue TelegramClient::ApiError => e
@@ -118,7 +140,14 @@ module RedmineTgChat
       return unless subscription&.enabled? && subscription.replicate_journals?
 
       topic = TgChatIssueTopic.find_by(issue_id: issue.id)
-      if !topic && subscription.auto_create_topics?
+      if topic && topic_autodeleted_for_closed_issue?(topic, issue)
+        return
+      end
+      if topic && topic.respond_to?(:telegram_deleted_at) && topic.telegram_deleted_at.present?
+        topic = recreate_topic_for_deleted_topic(TelegramClient.new, topic, subscription, issue)
+        return unless topic
+      end
+      if !topic && subscription.auto_create_topics? && !TopicLifecycle.issue_closed?(issue)
         sync_new_issue(issue.id)
         topic = TgChatIssueTopic.find_by(issue_id: issue.id)
       end
@@ -172,6 +201,12 @@ module RedmineTgChat
           end
         end
       end
+
+      TopicLifecycle.sync_issue_closure_state(
+        issue,
+        topic: TgChatIssueTopic.find_by(issue_id: issue.id) || topic,
+        client: client
+      )
     rescue TelegramClient::ApiError => e
       if e.error_code.to_i == 400 &&
          e.description.to_s.include?('file must be non-empty')
@@ -391,6 +426,10 @@ module RedmineTgChat
           synced = base_row && (base_row.telegram_message_id.present? ||
             (base_row.telegram_message_id.nil? && base_row.updated_at > 2.minutes.ago))
           unless synced
+            next if originated_from_telegram_import?(issue)
+            if (topic = TgChatIssueTopic.find_by(issue_id: issue.id)) && topic_autodeleted_for_closed_issue?(topic, issue)
+              next
+            end
             before_count = TgChatSyncedMessage.where(issue_id: issue.id, direction: 'redmine_to_telegram').count
             begin
               sync_new_issue(issue.id)
@@ -409,6 +448,9 @@ module RedmineTgChat
           next unless issue&.project_id == project.id
           next if TgChatSyncedMessage.exists?(journal_id: journal.id,
                                                direction: 'telegram_to_redmine')
+          if (topic = TgChatIssueTopic.find_by(issue_id: issue.id)) && topic_autodeleted_for_closed_issue?(topic, issue)
+            next
+          end
           journal_key = "out:journal:#{journal.id}"
           journal_row = TgChatSyncedMessage.find_by(sync_key: journal_key)
           journal_synced = journal_row && (journal_row.telegram_message_id.present? ||

@@ -8,6 +8,8 @@ require_relative 'redmine_tg_chat/sync_context'
 require_relative 'redmine_tg_chat/telegram_client'
 require_relative 'redmine_tg_chat/chat_verifier'
 require_relative 'redmine_tg_chat/formatter'
+require_relative 'redmine_tg_chat/topic_lifecycle'
+require_relative 'redmine_tg_chat/history_importer'
 require_relative 'redmine_tg_chat/outbound_sync'
 require_relative 'redmine_tg_chat/inbound_handler'
 require_relative 'redmine_tg_chat/in_memory_proxy_scan_store'
@@ -81,6 +83,7 @@ module RedmineTgChat
                 end
               end
               OutboundSync.retry_unsynced!(since: 7.days.ago, limit: 50)
+              TopicLifecycle.cleanup_expired_topics!
             end
           rescue StandardError => e
             Rails.logger.warn(

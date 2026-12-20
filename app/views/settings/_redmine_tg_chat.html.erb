@@ -72,6 +72,12 @@
                       ActiveModel::Type::Boolean.new.cast(settings['default_conversation_active']) %>
     <br><em class="info"><%= l(:text_redmine_tg_chat_default_conversation_hint) %></em>
   </p>
+
+  <p>
+    <label><%= l(:label_redmine_tg_chat_autodelete_closed_topics_days) %></label>
+    <%= number_field_tag 'settings[autodelete_closed_topics_days]', settings['autodelete_closed_topics_days'], min: 0, max: 3650, size: 6, placeholder: '0' %>
+    <br><em class="info"><%= l(:text_redmine_tg_chat_autodelete_closed_topics_days_hint) %></em>
+  </p>
 </div>
 
 <h3><%= l(:label_redmine_tg_chat_smart_proxy_rotation) %></h3>

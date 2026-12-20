@@ -82,6 +82,18 @@ module RedmineTgChat
       configured.present? ? configured.sub(%r{/+\z}, '') : 'https://api.telegram.org'
     end
 
+    def autodelete_closed_topics_days
+      raw = setting(:autodelete_closed_topics_days).to_s.strip
+      value = Integer(raw, exception: false)
+      return nil if value.nil? || value <= 0
+
+      [value, 3650].min
+    end
+
+    def autodelete_closed_topics_enabled?
+      !autodelete_closed_topics_days.nil?
+    end
+
     def proxy_url
       unless proxy_rotation_enabled?
         return setting(:proxy_url).to_s.presence

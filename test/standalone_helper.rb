@@ -82,12 +82,26 @@ class Project < ActiveRecord::Base
 end
 
 class Issue < ActiveRecord::Base
+  def closed?
+    return true if closed_on.present?
+    return false unless respond_to?(:status) && status
+
+    status.respond_to?(:is_closed) ? status.is_closed : false
+  end
+
+  def current_journal
+    journals.reorder(id: :desc).first rescue nil
+  end
+
+  def init_journal(user, notes)
+    @current_journal = Journal.new(journalized_id: id, journalized_type: 'Issue', user_id: user&.id, notes: notes)
+  end
 end
 
 class Journal < ActiveRecord::Base
 end
 
-class IssueStatus
+class IssueStatus < ActiveRecord::Base
   def self.sorted
     [
       Struct.new(:id, :name).new(1, 'New'),
@@ -132,16 +146,29 @@ ActiveRecord::Schema.define do
 
   create_table :projects do |t|
     t.string :name
+    t.string :identifier
+  end
+
+  create_table :issue_statuses do |t|
+    t.string :name
+    t.boolean :is_closed, default: false, null: false
   end
 
   create_table :issues do |t|
     t.integer :project_id
+    t.integer :status_id
     t.string :subject
+    t.datetime :closed_on
+    t.datetime :updated_on
+    t.datetime :created_on
   end
 
   create_table :journals do |t|
     t.integer :journalized_id
     t.string :journalized_type
+    t.datetime :created_on
+    t.text :notes
+    t.integer :user_id
   end
 
   create_table :user_preferences do |t|
@@ -166,7 +193,8 @@ end
   CreateTgChatProxyScans,
   ResetConversationModeToExplicitMarks,
   AddUniquenessGuardsForTgChatSync,
-  AddSyncKeyToTgChatSyncedMessages
+  AddSyncKeyToTgChatSyncedMessages,
+  AddClosureFieldsToTgChatIssueTopics
 ].each do |migration|
   migration.new.migrate(:up)
 end

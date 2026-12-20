@@ -6,6 +6,7 @@ Redmine TG Chat connects Redmine projects and issues with Telegram supergroup fo
 
 - Creates a Telegram forum topic when a new issue is created, if topic auto-create is enabled for the project.
 - Mirrors enabled Redmine issue journals and attachments into the linked Telegram topic.
+- Closing or reopening a Redmine issue closes or reopens its linked Telegram forum topic. An optional auto-delete setting removes only expired closed Telegram topics while keeping the Redmine issue closed.
 - Optionally enables bidirectional conversation mode for a topic:
   - `/start_conversation` enables Telegram-to-Redmine notes.
   - `/stop_conversation` pauses Telegram-to-Redmine notes.

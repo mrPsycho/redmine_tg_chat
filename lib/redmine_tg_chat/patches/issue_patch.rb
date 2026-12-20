@@ -10,6 +10,7 @@ module RedmineTgChat
       private
 
       def tg_chat_enqueue_topic_creation
+        return if RedmineTgChat::SyncContext.suppressed?
         return unless project&.module_enabled?(:redmine_tg_chat)
 
         subscription = TgChatProjectSubscription.for_project(project)

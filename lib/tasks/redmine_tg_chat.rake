@@ -1,4 +1,40 @@
 namespace :redmine_tg_chat do
+  desc 'Delete expired closed Telegram topics'
+  task cleanup_closed_topics: :environment do
+    deleted = RedmineTgChat::TopicLifecycle.cleanup_expired_topics!
+    puts "Deleted #{deleted} expired closed Telegram topic(s)."
+  end
+
+  desc 'Import closed Telegram Desktop forum topics as Redmine issues'
+  task import_closed_topics: :environment do
+    json_path = ENV['JSON_PATH'].to_s
+    abort 'JSON_PATH is required' if json_path.blank?
+    project_identifier = ENV['PROJECT'].to_s.strip
+    abort 'PROJECT is required' if project_identifier.blank?
+
+    closed_threads = ENV['CLOSED_THREADS'].to_s.split(',').map(&:strip).reject(&:blank?)
+    title_overrides = ENV['TITLE_OVERRIDES'].present? ? JSON.parse(ENV['TITLE_OVERRIDES']) : nil
+    user_map = ENV['USER_MAP'].present? ? JSON.parse(ENV['USER_MAP']) : nil
+    dry_run = %w[1 true yes].include?(ENV['DRY_RUN'].to_s.downcase)
+    summary = RedmineTgChat::HistoryImporter.import_closed_topics!(
+      json_path: json_path,
+      project_identifier: project_identifier,
+      tracker_name: ENV['TRACKER'].presence,
+      closed_status_name: ENV['CLOSED_STATUS'].presence,
+      chat_id_override: ENV['CHAT_ID'].presence,
+      dry_run: dry_run,
+      closed_thread_ids: closed_threads.presence,
+      title_overrides: title_overrides,
+      user_id_usernames: user_map
+    )
+
+    if dry_run
+      puts JSON.generate(summary)
+    else
+      puts "Imported #{summary[:imported_issues].length} closed Telegram topic(s)."
+    end
+  end
+
   desc 'Ensure at least three healthy Telegram proxies are active'
   task ensure_working_proxy: :environment do
     next unless RedmineTgChat::Configuration.proxy_rotation_enabled?
