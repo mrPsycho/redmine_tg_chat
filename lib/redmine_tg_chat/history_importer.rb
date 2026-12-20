@@ -35,7 +35,7 @@ module RedmineTgChat
         todo = msg['todo_list']
         title = flatten_text(todo['title']).strip
         lines = []
-        lines << "📋 #{title}" if title.present?
+        lines << "[Checklist] #{title}".strip if title.present?
         Array(todo['answers']).each do |ans|
           item_text = flatten_text(ans.is_a?(Hash) ? ans['text'] : ans).strip
           lines << "- [ ] #{item_text}" if item_text.present?
@@ -47,7 +47,7 @@ module RedmineTgChat
         poll = msg['poll']
         q = flatten_text(poll['question']).strip
         lines = []
-        lines << "📊 #{q}" if q.present?
+        lines << "[Poll] #{q}".strip if q.present?
         Array(poll['answers']).each do |ans|
           item_text = flatten_text(ans.is_a?(Hash) ? ans['text'] : ans).strip
           lines << "- #{item_text}" if item_text.present?
@@ -57,10 +57,35 @@ module RedmineTgChat
 
       if parts.empty? && msg['media_type'].to_s == 'sticker'
         emoji = msg['sticker_emoji'].to_s.strip
-        parts << (emoji.presence || '[Sticker]')
+        parts << (emoji.present? ? "[Sticker #{emoji}]" : '[Sticker]')
       end
 
       parts.join("\n\n")
+    end
+
+    def mysql_utf8mb3?
+      conn = ActiveRecord::Base.connection
+      return false unless conn.adapter_name.to_s.match?(/mysql/i)
+
+      row = conn.select_one(
+        "SELECT CHARACTER_SET_NAME FROM information_schema.COLUMNS " \
+        "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'journals' AND COLUMN_NAME = 'notes'"
+      )
+      charset = row && (row['CHARACTER_SET_NAME'] || row['character_set_name'])
+      charset.present? && charset.to_s.downcase != 'utf8mb4'
+    rescue StandardError
+      false
+    end
+
+    def sanitize_db_text(text, strip_4byte: false, fallback: nil)
+      str = text.to_s
+      if strip_4byte
+        str = str.gsub(/[\u{10000}-\u{10FFFF}]/, '')
+        str = str.gsub(/\A[\uFE00-\uFE0F\u200D\s]+\z/, '')
+        str = str.gsub(/\[Sticker\s+\]/, '[Sticker]')
+      end
+      str = str.strip
+      str.present? ? str : fallback.to_s
     end
 
     def parse_export(json_path, closed_thread_ids: nil, title_overrides: nil)
@@ -317,6 +342,7 @@ module RedmineTgChat
       imported = []
       cache = {}
       tg_client = resolve_via_telegram ? (client || TelegramClient.new) : nil
+      strip_4byte = mysql_utf8mb3?
 
       without_mail_delivery do
         closed_topics.each do |topic|
@@ -328,11 +354,20 @@ module RedmineTgChat
                                                  chat_id: chat_id, client: tg_client,
                                                  user_id_usernames: user_id_usernames, cache: cache)
               author = mapped_user || Configuration.fallback_bot_user
-              description = description_for(topic, first_msg, mapped_user, label)
+              description = sanitize_db_text(
+                description_for(topic, first_msg, mapped_user, label),
+                strip_4byte: strip_4byte,
+                fallback: '(Emoji / non-BMP message)'
+              )
+              raw_subject = sanitize_db_text(
+                topic[:title],
+                strip_4byte: strip_4byte,
+                fallback: "Telegram topic ##{topic[:thread_id]}"
+              ).slice(0, 255)
 
               issue = Issue.new(project: project, tracker: tracker, status: open_status,
                                 priority: (IssuePriority.default rescue nil) || (IssuePriority.first rescue nil),
-                                author: author, subject: topic[:title].presence&.slice(0, 255) || "Telegram topic ##{topic[:thread_id]}",
+                                author: author, subject: raw_subject,
                                 description: description)
               issue.save!
 
@@ -359,7 +394,12 @@ module RedmineTgChat
                                                        chat_id: chat_id, client: tg_client,
                                                        user_id_usernames: user_id_usernames, cache: cache)
                 journal_user = mapped_u || Configuration.fallback_bot_user
-                note = msg[:text].presence || 'Attachment shared via Telegram'
+                raw_note = msg[:text].presence || 'Attachment shared via Telegram'
+                note = sanitize_db_text(
+                  raw_note,
+                  strip_4byte: strip_4byte,
+                  fallback: (msg[:media_rel_path].present? ? 'Attachment shared via Telegram' : '[Emoji]')
+                )
                 note = "#{note}\n[Telegram: #{journal_label}]" if mapped_u.nil? && journal_label.present?
                 journal = issue.init_journal(journal_user, note)
 
@@ -417,7 +457,9 @@ module RedmineTgChat
                                           sync_key: "in:#{chat_id}:close:#{topic[:thread_id]}")
 
               if issue.class.column_names.include?('closed_on')
-                issue.update_columns(closed_on: close_time, updated_on: close_time)
+                cols = { closed_on: close_time, updated_on: close_time }
+                cols[:created_on] = first_time if issue.class.column_names.include?('created_on')
+                issue.update_columns(cols)
               end
 
               TgChatIssueTopic.create!(issue: issue, project: project, chat_id: chat_id,

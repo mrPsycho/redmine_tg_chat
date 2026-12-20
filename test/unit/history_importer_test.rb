@@ -81,8 +81,10 @@ class HistoryImporterTest < ActiveSupport::TestCase
     assert topic[:closed]
     assert_includes topic[:messages][0][:text], 'Release checklist'
     assert_includes topic[:messages][0][:text], 'Run migrations'
-    assert_equal '🫡', topic[:messages][1][:text]
+    assert_equal '[Sticker 🫡]', topic[:messages][1][:text]
     assert_nil topic[:messages][1][:media_rel_path]
+    assert_equal '[Sticker]', RedmineTgChat::HistoryImporter.sanitize_db_text('[Sticker 🫡]', strip_4byte: true)
+    assert_equal '[Emoji]', RedmineTgChat::HistoryImporter.sanitize_db_text('🫣', strip_4byte: true, fallback: '[Emoji]')
   ensure
     FileUtils.remove_entry(dir) if dir && File.exist?(dir)
   end
