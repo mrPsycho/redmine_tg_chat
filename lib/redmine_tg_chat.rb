@@ -68,7 +68,12 @@ module RedmineTgChat
                  TgChatProxyEntry.table_exists?
                 rotator = ProxyRotator.new
                 TgChatProxyEntry.active_entries.find_each do |entry|
-                  unless rotator.send(:probe_proxy, entry.proxy_url)
+                  healthy = begin
+                    rotator.send(:probe_proxy, entry.proxy_url)
+                  rescue StandardError
+                    false
+                  end
+                  unless healthy
                     entry.update_columns(status: 'failed', failure_count: entry.failure_count.to_i + 1,
                                          last_failed_at: Time.current, last_checked_at: Time.current,
                                          updated_at: Time.current)

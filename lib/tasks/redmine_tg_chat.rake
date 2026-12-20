@@ -16,6 +16,7 @@ namespace :redmine_tg_chat do
     title_overrides = ENV['TITLE_OVERRIDES'].present? ? JSON.parse(ENV['TITLE_OVERRIDES']) : nil
     user_map = ENV['USER_MAP'].present? ? JSON.parse(ENV['USER_MAP']) : nil
     dry_run = %w[1 true yes].include?(ENV['DRY_RUN'].to_s.downcase)
+    close_issues = !%w[0 false no].include?(ENV['CLOSE_ISSUES'].to_s.downcase)
     summary = RedmineTgChat::HistoryImporter.import_closed_topics!(
       json_path: json_path,
       project_identifier: project_identifier,
@@ -25,7 +26,8 @@ namespace :redmine_tg_chat do
       dry_run: dry_run,
       closed_thread_ids: closed_threads.presence,
       title_overrides: title_overrides,
-      user_id_usernames: user_map
+      user_id_usernames: user_map,
+      close_issues: close_issues
     )
 
     if dry_run

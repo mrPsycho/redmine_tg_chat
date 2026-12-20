@@ -298,7 +298,7 @@ module RedmineTgChat
                               closed_status_name: nil, chat_id_override: nil, dry_run: false,
                               closed_thread_ids: nil, title_overrides: nil,
                               resolve_via_telegram: true, client: nil,
-                              user_id_usernames: nil)
+                              user_id_usernames: nil, close_issues: true)
       raise ArgumentError, 'project_identifier is required' if project_identifier.blank?
 
       parsed = parse_export(json_path, closed_thread_ids: closed_thread_ids, title_overrides: title_overrides)
@@ -311,15 +311,18 @@ module RedmineTgChat
                 end
       raise ArgumentError, "Tracker '#{tracker_name}' was not found in project '#{project_identifier}'" unless tracker
 
-      if closed_status_name.present?
-        closed_status = IssueStatus.find_by(is_closed: true, name: closed_status_name)
-        unless closed_status
-          closed_status = IssueStatus.where(is_closed: true).find { |status| status.name.to_s.casecmp?(closed_status_name) }
+      closed_status = nil
+      if close_issues
+        if closed_status_name.present?
+          closed_status = IssueStatus.find_by(is_closed: true, name: closed_status_name)
+          unless closed_status
+            closed_status = IssueStatus.where(is_closed: true).find { |status| status.name.to_s.casecmp?(closed_status_name) }
+          end
+        else
+          closed_status = IssueStatus.find_by(is_closed: true) || Array(IssueStatus.where(is_closed: true)).first
         end
-      else
-        closed_status = IssueStatus.find_by(is_closed: true) || Array(IssueStatus.where(is_closed: true)).first
+        raise ArgumentError, "Closed issue status '#{closed_status_name}' was not found" unless closed_status
       end
-      raise ArgumentError, "Closed issue status '#{closed_status_name}' was not found" unless closed_status
 
       open_status = IssueStatus.find_by(is_closed: false)
       open_status ||= IssueStatus.sorted.first rescue nil
@@ -435,36 +438,48 @@ module RedmineTgChat
                 end
               end
 
-              close_time = topic[:closed_at] || topic[:messages].last&.dig(:date) || first_time
-              issue = issue.class.find(issue.id)
-              issue.init_journal(Configuration.fallback_bot_user, "Imported closed Telegram topic ##{topic[:thread_id]}")
-              issue.status = closed_status
-              issue.save!
-              closing_journal = begin
-                issue.current_journal
-              rescue StandardError
-                nil
-              end
-              closing_journal ||= issue.journals.reorder(id: :desc).first rescue nil
-              if closing_journal && (!closing_journal.respond_to?(:persisted?) || !closing_journal.persisted?)
-                closing_journal = nil
-              end
-              closing_journal.update_columns(created_on: close_time) if closing_journal && closing_journal.class.column_names.include?('created_on')
+              if close_issues
+                close_time = topic[:closed_at] || topic[:messages].last&.dig(:date) || first_time
+                issue = issue.class.find(issue.id)
+                issue.init_journal(Configuration.fallback_bot_user, "Imported closed Telegram topic ##{topic[:thread_id]}")
+                issue.status = closed_status
+                issue.save!
+                closing_journal = begin
+                  issue.current_journal
+                rescue StandardError
+                  nil
+                end
+                closing_journal ||= issue.journals.reorder(id: :desc).first rescue nil
+                if closing_journal && (!closing_journal.respond_to?(:persisted?) || !closing_journal.persisted?)
+                  closing_journal = nil
+                end
+                closing_journal.update_columns(created_on: close_time) if closing_journal && closing_journal.class.column_names.include?('created_on')
 
-              TgChatSyncedMessage.create!(issue: issue, journal: closing_journal,
-                                          chat_id: chat_id, message_thread_id: topic[:thread_id],
-                                          telegram_message_id: nil, direction: 'telegram_to_redmine',
-                                          sync_key: "in:#{chat_id}:close:#{topic[:thread_id]}")
+                TgChatSyncedMessage.create!(issue: issue, journal: closing_journal,
+                                            chat_id: chat_id, message_thread_id: topic[:thread_id],
+                                            telegram_message_id: nil, direction: 'telegram_to_redmine',
+                                            sync_key: "in:#{chat_id}:close:#{topic[:thread_id]}")
 
-              if issue.class.column_names.include?('closed_on')
-                cols = { closed_on: close_time, updated_on: close_time }
-                cols[:created_on] = first_time if issue.class.column_names.include?('created_on')
-                issue.update_columns(cols)
+                if issue.class.column_names.include?('closed_on')
+                  cols = { closed_on: close_time, updated_on: close_time }
+                  cols[:created_on] = first_time if issue.class.column_names.include?('created_on')
+                  issue.update_columns(cols)
+                end
+
+                TgChatIssueTopic.create!(issue: issue, project: project, chat_id: chat_id,
+                                         message_thread_id: topic[:thread_id], conversation_active: false,
+                                         closed_at: close_time)
+              else
+                last_time = topic[:messages].last&.dig(:date) || first_time
+                if issue.class.column_names.include?('created_on')
+                  issue.update_columns(created_on: first_time, updated_on: last_time)
+                end
+
+                TgChatIssueTopic.create!(issue: issue, project: project, chat_id: chat_id,
+                                         message_thread_id: topic[:thread_id],
+                                         conversation_active: Configuration.default_conversation_active?,
+                                         closed_at: nil)
               end
-
-              TgChatIssueTopic.create!(issue: issue, project: project, chat_id: chat_id,
-                                       message_thread_id: topic[:thread_id], conversation_active: false,
-                                       closed_at: close_time)
 
               imported << { issue_id: issue.id, thread_id: topic[:thread_id], subject: issue.subject,
                             messages_count: topic[:messages].length }
