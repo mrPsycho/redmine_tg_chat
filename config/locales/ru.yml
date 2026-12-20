@@ -38,6 +38,8 @@ ru:
   label_redmine_tg_chat_replicate_journals: Копировать комментарии и вложения Redmine в Telegram
   label_redmine_tg_chat_recent_topics: Недавние связанные темы задач
   label_redmine_tg_chat_topic_thread_id: ID ветки темы
+  label_redmine_tg_chat_topic_link: Тема в Telegram
+  label_redmine_tg_chat_topic_deleted: Удалена в Telegram
   label_redmine_tg_chat_conversation_status: Состояние разговора
   label_redmine_tg_chat_conversation_active: Активен
   label_redmine_tg_chat_conversation_paused: Приостановлен

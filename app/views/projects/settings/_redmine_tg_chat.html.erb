@@ -47,10 +47,18 @@
       </tr>
     </thead>
     <tbody>
-      <% TgChatIssueTopic.where(project_id: @project.id).order(created_at: :desc).limit(20).includes(:issue).each do |topic| %>
+      <% TgChatIssueTopic.where(project_id: @project.id).order(updated_at: :desc, id: :desc).limit(50).includes(:issue).each do |topic| %>
         <tr>
           <td><%= topic.issue ? link_to("##{topic.issue.id}: #{topic.issue.subject}", issue_path(topic.issue)) : "##{topic.issue_id}" %></td>
-          <td><%= topic.message_thread_id %></td>
+          <td>
+            <% if topic.respond_to?(:telegram_deleted_at) && topic.telegram_deleted_at.present? %>
+              <%= topic.message_thread_id %> (<%= l(:label_redmine_tg_chat_topic_deleted) %>)
+            <% elsif topic.telegram_url %>
+              <%= link_to topic.telegram_url, topic.telegram_url, target: '_blank', rel: 'noopener noreferrer', class: 'external' %>
+            <% else %>
+              <%= topic.message_thread_id %>
+            <% end %>
+          </td>
           <td>
             <% if topic.conversation_active? %>
               <span class="badge badge-status-open"><%= l(:label_redmine_tg_chat_conversation_active) %></span>

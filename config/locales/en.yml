@@ -38,6 +38,8 @@ en:
   label_redmine_tg_chat_replicate_journals: Replicate Redmine comments and attachments to Telegram
   label_redmine_tg_chat_recent_topics: Recent linked issue topics
   label_redmine_tg_chat_topic_thread_id: Topic thread ID
+  label_redmine_tg_chat_topic_link: Telegram topic
+  label_redmine_tg_chat_topic_deleted: Deleted in Telegram
   label_redmine_tg_chat_conversation_status: Conversation status
   label_redmine_tg_chat_conversation_active: Active
   label_redmine_tg_chat_conversation_paused: Paused

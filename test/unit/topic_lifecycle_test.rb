@@ -32,6 +32,19 @@ class TopicLifecycleTest < ActiveSupport::TestCase
     assert calls.all? { |_name, _params, read_timeout| read_timeout == 20 }
   end
 
+  def test_telegram_url
+    topic = TgChatIssueTopic.new(chat_id: '-1001234567890', message_thread_id: 200)
+
+    assert_equal 'https://t.me/c/1234567890/200', topic.telegram_url
+  end
+
+  def test_telegram_url_nil_for_invalid_chat_or_blank_values
+    assert_nil TgChatIssueTopic.new(chat_id: '-1234567890', message_thread_id: 200).telegram_url
+    assert_nil TgChatIssueTopic.new(chat_id: '1234567890', message_thread_id: 200).telegram_url
+    assert_nil TgChatIssueTopic.new(chat_id: '', message_thread_id: 200).telegram_url
+    assert_nil TgChatIssueTopic.new(chat_id: '-1001234567890', message_thread_id: nil).telegram_url
+  end
+
   def test_topic_missing_and_not_modified_errors
     missing = RedmineTgChat::TelegramClient::ApiError.new(400, 'Bad Request: message thread not found')
     modified = RedmineTgChat::TelegramClient::ApiError.new(400, 'Bad Request: TOPIC_NOT_MODIFIED')

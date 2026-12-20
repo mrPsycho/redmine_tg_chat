@@ -1,0 +1,16 @@
+<% issue_obj = local_assigns[:issue] || @issue %>
+<% if issue_obj && issue_obj.project&.module_enabled?(:redmine_tg_chat) %>
+  <% topic = TgChatIssueTopic.find_by(issue_id: issue_obj.id) %>
+  <% if topic %>
+    <%= issue_fields_rows do |rows|
+          value_html = if topic.respond_to?(:telegram_deleted_at) && topic.telegram_deleted_at.present?
+                         content_tag(:span, l(:label_redmine_tg_chat_topic_deleted), class: 'info')
+                       elsif topic.telegram_url
+                         link_to(topic.telegram_url, topic.telegram_url, target: '_blank', rel: 'noopener noreferrer', class: 'external')
+                       else
+                         h(topic.message_thread_id.to_s)
+                       end
+          rows.left l(:label_redmine_tg_chat_topic_link), value_html, class: 'tg-chat-topic'
+        end %>
+  <% end %>
+<% end %>
