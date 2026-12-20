@@ -217,7 +217,7 @@ module RedmineTgChat
     end
 
     def default_conversation_active?
-      ActiveModel::Type::Boolean.new.cast(setting(:default_conversation_active))
+      ActiveModel::Type::Boolean.new.cast(setting(:default_conversation_active)) == true
     end
 
     def webhook_url

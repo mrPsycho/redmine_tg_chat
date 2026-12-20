@@ -24,28 +24,97 @@ class OutboundSyncTest < ActiveSupport::TestCase
   end
 
   def test_pending_sync_key_claim_skips_active_row_and_claims_stale_row
+    created_issue = false
     issue = Issue.first
-    skip 'No issue fixture available' unless issue
+    unless issue
+      project = Project.first || Project.create!(name: 'Claim Test Project')
+      issue = Issue.create!(project_id: project.id, subject: 'Claim Test Issue')
+      created_issue = true
+    end
     topic = FakeTopic.new(issue: issue, chat_id: '-1001', message_thread_id: 100)
     key = "test:pending:#{issue.id}:#{SecureRandom.hex(4)}"
 
-    row = TgChatSyncedMessage.create!(
-      issue: issue, chat_id: topic.chat_id, direction: 'redmine_to_telegram',
-      sync_key: key, telegram_message_id: nil
-    )
-    row.update_column(:updated_at, 1.minute.ago)
-    claimed, = RedmineTgChat::OutboundSync.claim_sync_row(
-      sync_key: key, issue: issue, topic: topic, direction: 'redmine_to_telegram'
-    )
-    assert_not claimed
-
-    row.update_column(:updated_at, 3.minutes.ago)
-    claimed, = RedmineTgChat::OutboundSync.claim_sync_row(
+    # First-time claim must create row and return claimed = true!
+    claimed, row = RedmineTgChat::OutboundSync.claim_sync_row(
       sync_key: key, issue: issue, topic: topic, direction: 'redmine_to_telegram'
     )
     assert claimed
+    assert_nil row.telegram_message_id
+
+    # Concurrent second caller while row is fresh (< 2 min) must NOT claim!
+    claimed_again, = RedmineTgChat::OutboundSync.claim_sync_row(
+      sync_key: key, issue: issue, topic: topic, direction: 'redmine_to_telegram'
+    )
+    assert_not claimed_again
+
+    # Stale unclaimed row (> 2 min) IS reclaimable AND delivered_outbound_message? is still false!
+    assert_not RedmineTgChat::OutboundSync.delivered_outbound_message?(issue_id: issue.id)
+    row.update_column(:updated_at, 3.minutes.ago)
+    claimed_stale, = RedmineTgChat::OutboundSync.claim_sync_row(
+      sync_key: key, issue: issue, topic: topic, direction: 'redmine_to_telegram'
+    )
+    assert claimed_stale
+
+    # Once telegram_message_id is recorded, delivered_outbound_message? is true and claim is false
+    row.update!(telegram_message_id: 555)
+    assert RedmineTgChat::OutboundSync.delivered_outbound_message?(issue_id: issue.id)
+    claimed_delivered, = RedmineTgChat::OutboundSync.claim_sync_row(
+      sync_key: key, issue: issue, topic: topic, direction: 'redmine_to_telegram'
+    )
+    assert_not claimed_delivered
   ensure
     TgChatSyncedMessage.where(sync_key: key).delete_all if key
+    issue.destroy! if created_issue && issue&.persisted?
+  end
+
+  def test_real_activerecord_issue_creates_topic_and_sends_initial_message
+    project = Project.create!(name: 'AR Sync Project')
+    project.define_singleton_method(:module_enabled?) { |_name| true }
+    project.define_singleton_method(:identifier) { 'arsync' }
+    issue = Issue.create!(project_id: project.id, subject: 'Real AR Issue')
+    issue.define_singleton_method(:project) { project }
+    issue.define_singleton_method(:attachments) { [] }
+    issue.define_singleton_method(:description) { 'Initial body text' }
+
+    subscription = TgChatProjectSubscription.create!(
+      project_id: project.id, chat_id: '-100999', enabled: true,
+      auto_create_topics: true, replicate_journals: true
+    )
+
+    sent_calls = []
+    client = Object.new
+    client.define_singleton_method(:create_forum_topic) do |chat_id:, name:|
+      sent_calls << [:create_forum_topic, chat_id, name]
+      { 'message_thread_id' => 777 }
+    end
+    client.define_singleton_method(:send_message) do |chat_id:, text:, message_thread_id:|
+      sent_calls << [:send_message, chat_id, message_thread_id, text]
+      { 'message_id' => 888 }
+    end
+
+    Issue.stub(:find_by, issue) do
+      TgChatProjectSubscription.stub(:for_project, subscription) do
+        RedmineTgChat::TelegramClient.stub(:new, client) do
+          RedmineTgChat::OutboundSync.sync_new_issue(issue.id)
+        end
+      end
+    end
+
+    assert_equal 2, sent_calls.length
+    assert_equal :create_forum_topic, sent_calls[0][0]
+    assert_equal :send_message, sent_calls[1][0]
+    assert_equal 777, sent_calls[1][2]
+    assert_includes sent_calls[1][3], 'Initial body text'
+
+    synced = TgChatSyncedMessage.find_by(sync_key: "out:issue:#{issue.id}")
+    assert_not_nil synced
+    assert_equal 888, synced.telegram_message_id
+  ensure
+    TgChatSyncedMessage.where(issue_id: issue.id).delete_all if issue&.id
+    TgChatIssueTopic.where(issue_id: issue.id).delete_all if issue&.id
+    subscription&.destroy! if subscription&.persisted?
+    issue&.destroy! if issue&.persisted?
+    project&.destroy! if project&.persisted?
   end
 
   def test_new_issue_creates_topic_first_message_and_initial_attachment

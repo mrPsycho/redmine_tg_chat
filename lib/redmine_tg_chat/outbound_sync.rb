@@ -15,6 +15,27 @@ module RedmineTgChat
                                   direction: 'telegram_to_redmine')
     end
 
+    def delivered_outbound_message?(issue_id:, journal_id: nil, attachment_id: nil)
+      clauses = ['issue_id = ?', 'direction = ?', 'telegram_message_id IS NOT NULL']
+      binds = [issue_id, 'redmine_to_telegram']
+
+      if journal_id.nil?
+        clauses << 'journal_id IS NULL'
+      else
+        clauses << 'journal_id = ?'
+        binds << journal_id
+      end
+
+      if attachment_id.nil?
+        clauses << 'attachment_id IS NULL'
+      else
+        clauses << 'attachment_id = ?'
+        binds << attachment_id
+      end
+
+      TgChatSyncedMessage.exists?([clauses.join(' AND '), *binds])
+    end
+
     def with_sync_lock(key)
       lock = @sync_locks_mutex.synchronize do
         @sync_locks[key] ||= Mutex.new
@@ -61,9 +82,7 @@ module RedmineTgChat
         end
       end
 
-      delivered = TgChatSyncedMessage.exists?(issue_id: issue.id, journal_id: nil,
-                                               attachment_id: nil,
-                                               direction: 'redmine_to_telegram')
+      delivered = delivered_outbound_message?(issue_id: issue.id)
       sent = unless delivered
         send_message_with_sync_claim(
           sync_key: "out:issue:#{issue.id}",
@@ -147,7 +166,10 @@ module RedmineTgChat
         topic = recreate_topic_for_deleted_topic(TelegramClient.new, topic, subscription, issue)
         return unless topic
       end
-      if !topic && subscription.auto_create_topics? && !TopicLifecycle.issue_closed?(issue)
+      pending_initial = issue.is_a?(Issue) &&
+                        TgChatSyncedMessage.exists?(sync_key: "out:issue:#{issue.id}",
+                                                    telegram_message_id: nil)
+      if (!topic || pending_initial) && subscription.auto_create_topics? && !TopicLifecycle.issue_closed?(issue)
         sync_new_issue(issue.id)
         topic = TgChatIssueTopic.find_by(issue_id: issue.id)
       end
@@ -172,8 +194,7 @@ module RedmineTgChat
       text = Formatter.journal_message(journal).to_s.strip
       text = "📎 Attachment added by #{journal.user&.name || 'Unknown'}" if text.blank? ||
         !text.match?(/[[:alnum:][:punct:]]/)
-      delivered = TgChatSyncedMessage.exists?(issue_id: issue.id, journal_id: journal.id,
-                                               direction: 'redmine_to_telegram')
+      delivered = delivered_outbound_message?(issue_id: issue.id, journal_id: journal.id)
       unless delivered
         send_message_with_sync_claim(
           sync_key: "out:journal:#{journal.id}",
@@ -194,9 +215,8 @@ module RedmineTgChat
         each_detail.call do |detail|
           attachment = Attachment.find_by(id: detail.prop_key)
           if attachment
-            delivered = TgChatSyncedMessage.exists?(issue_id: issue.id, journal_id: journal.id,
-                                                    attachment_id: attachment.id,
-                                                    direction: 'redmine_to_telegram')
+            delivered = delivered_outbound_message?(issue_id: issue.id, journal_id: journal.id,
+                                                    attachment_id: attachment.id)
             send_attachment(client, topic, attachment, journal: journal) unless delivered
           end
         end
@@ -236,6 +256,7 @@ module RedmineTgChat
       description = error.description.to_s.upcase
       description.include?('MESSAGE THREAD NOT FOUND') ||
         description.include?('TOPIC_DELETED') ||
+        description.include?('TOPIC_ID_INVALID') ||
         description.include?('TOPIC_CLOSED')
     end
 
@@ -300,9 +321,8 @@ module RedmineTgChat
     module_function :topic_name_changed?
 
     def send_attachment(client, topic, attachment, journal: nil)
-      delivered = TgChatSyncedMessage.exists?(issue_id: topic.issue.id, journal_id: journal&.id,
-                                              attachment_id: attachment.id,
-                                              direction: 'redmine_to_telegram')
+      delivered = delivered_outbound_message?(issue_id: topic.issue.id, journal_id: journal&.id,
+                                              attachment_id: attachment.id)
       return if delivered
       path = attachment.diskfile
       return unless path && File.file?(path)
@@ -358,6 +378,7 @@ module RedmineTgChat
             direction: direction,
             sync_key: sync_key
           )
+          return [true, row]
         rescue ActiveRecord::RecordNotUnique
           row = TgChatSyncedMessage.find_by(sync_key: sync_key)
         end
@@ -376,7 +397,7 @@ module RedmineTgChat
           elsif row.updated_at > 2.minutes.ago
             next [false, row]
           else
-            row.touch
+            row.update_columns(message_thread_id: topic.message_thread_id, updated_at: Time.current)
             next [true, row]
           end
         end
@@ -403,7 +424,8 @@ module RedmineTgChat
       return nil unless sent
       message_id = sent['message_id'] || sent[:message_id]
       return nil unless message_id
-      row.update!(telegram_message_id: message_id)
+      current_thread_id = TgChatIssueTopic.where(issue_id: issue.id).pick(:message_thread_id) || topic.message_thread_id
+      row.update!(telegram_message_id: message_id, message_thread_id: current_thread_id)
       sent
     end
 
@@ -430,15 +452,40 @@ module RedmineTgChat
             if (topic = TgChatIssueTopic.find_by(issue_id: issue.id)) && topic_autodeleted_for_closed_issue?(topic, issue)
               next
             end
-            before_count = TgChatSyncedMessage.where(issue_id: issue.id, direction: 'redmine_to_telegram').count
+            before_count = TgChatSyncedMessage.where(issue_id: issue.id, direction: 'redmine_to_telegram')
+                                              .where.not(telegram_message_id: nil).count
             begin
               sync_new_issue(issue.id)
             rescue StandardError => e
               Rails.logger.warn("[redmine_tg_chat] catch-up issue ##{issue.id} failed: #{TelegramClient.safe_error_message(e)}")
             end
-            after_count = TgChatSyncedMessage.where(issue_id: issue.id, direction: 'redmine_to_telegram').count
+            after_count = TgChatSyncedMessage.where(issue_id: issue.id, direction: 'redmine_to_telegram')
+                                             .where.not(telegram_message_id: nil).count
             delivered += 1 if after_count > before_count
           end
+        end
+
+        TgChatSyncedMessage.where(direction: 'redmine_to_telegram', journal_id: nil,
+                                  attachment_id: nil, telegram_message_id: nil)
+                           .where('updated_at <= ?', 2.minutes.ago)
+                           .includes(:issue)
+                           .find_each do |stale_row|
+          break if delivered >= limit
+          issue = stale_row.issue
+          next unless issue&.project_id == project.id
+          if (topic = TgChatIssueTopic.find_by(issue_id: issue.id)) && topic_autodeleted_for_closed_issue?(topic, issue)
+            next
+          end
+          before_count = TgChatSyncedMessage.where(issue_id: issue.id, direction: 'redmine_to_telegram')
+                                            .where.not(telegram_message_id: nil).count
+          begin
+            sync_new_issue(issue.id)
+          rescue StandardError => e
+            Rails.logger.warn("[redmine_tg_chat] catch-up issue ##{issue.id} failed: #{TelegramClient.safe_error_message(e)}")
+          end
+          after_count = TgChatSyncedMessage.where(issue_id: issue.id, direction: 'redmine_to_telegram')
+                                           .where.not(telegram_message_id: nil).count
+          delivered += 1 if after_count > before_count
         end
 
         Journal.where(journalized_type: 'Issue', created_on: cutoff..latest)
@@ -457,14 +504,16 @@ module RedmineTgChat
             (journal_row.telegram_message_id.nil? && journal_row.updated_at > 2.minutes.ago))
           next if journal_synced
           before_count = TgChatSyncedMessage.where(journal_id: journal.id,
-                                                   direction: 'redmine_to_telegram').count
+                                                   direction: 'redmine_to_telegram')
+                                            .where.not(telegram_message_id: nil).count
           begin
             sync_journal(journal.id)
           rescue StandardError => e
             Rails.logger.warn("[redmine_tg_chat] catch-up journal ##{journal.id} failed: #{TelegramClient.safe_error_message(e)}")
           end
           after_count = TgChatSyncedMessage.where(journal_id: journal.id,
-                                                  direction: 'redmine_to_telegram').count
+                                                  direction: 'redmine_to_telegram')
+                                           .where.not(telegram_message_id: nil).count
           delivered += 1 if after_count > before_count
         end
       end
