@@ -127,7 +127,7 @@ if [[ -f "$key" ]]; then
   ssh_opts+=(-i "$key" -o IdentitiesOnly=yes)
 fi
 
-redmine_path=${REDMINE_PATH:-~/redmine}
+redmine_path=${REDMINE_PATH:-'~/redmine'}
 
 run_remote() {
   # shellcheck disable=SC2029

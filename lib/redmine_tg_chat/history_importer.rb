@@ -354,6 +354,7 @@ module RedmineTgChat
               topic[:messages].drop(1).each do |msg|
                 next if msg[:text].blank? && msg[:media_rel_path].blank?
 
+                issue.reload
                 mapped_u, journal_label = resolve_user(from_name: msg[:from], from_id: msg[:from_id],
                                                        chat_id: chat_id, client: tg_client,
                                                        user_id_usernames: user_id_usernames, cache: cache)
@@ -364,9 +365,14 @@ module RedmineTgChat
 
                 if msg[:media_rel_path].present?
                   path = media_path(parsed[:export_dir], msg[:media_rel_path])
-                  attach_file(issue, journal_user, journal, path,
-                              original_filename: msg[:file_name],
-                              content_type: msg[:mime_type]) if path
+                  if path
+                    attach_file(issue, journal_user, journal, path,
+                                original_filename: msg[:file_name],
+                                content_type: msg[:mime_type])
+                    if issue.respond_to?(:lock_version=) && issue.class.column_names.include?('lock_version')
+                      issue.lock_version = issue.class.where(id: issue.id).pick(:lock_version)
+                    end
+                  end
                 end
 
                 issue.save!
