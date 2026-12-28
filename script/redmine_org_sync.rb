@@ -242,6 +242,13 @@ module RedmineOrgSync
 
     def parse_fields(body)
       labels = parse_labels(body) + parse_labels(html)
+      id_counts = Hash.new(0)
+      body.scan(/<(?:input|textarea|select)\b([^>]*)>/i).each do |capture|
+        raw_attrs = capture.is_a?(Array) ? capture.first.to_s : capture.to_s
+        el_id = attribute(raw_attrs, 'id')
+        id_counts[el_id] += 1 if el_id && !el_id.empty?
+      end
+
       fields = []
 
       body.to_enum(:scan, /<input\b([^>]*)>/i).each do
@@ -250,12 +257,13 @@ module RedmineOrgSync
         name = attribute(attrs, 'name')
         next unless name
 
+        field_type = (attribute(attrs, 'type') || 'text').downcase
         fields << {
           name: name,
-          type: (attribute(attrs, 'type') || 'text').downcase,
+          type: field_type,
           value: CGI.unescapeHTML(attribute(attrs, 'value') || ''),
           checked: /\bchecked\b/i.match?(attrs),
-          label: resolve_label(labels, body, match.begin(0), attrs),
+          label: resolve_label(labels, body, match, attrs, field_type, id_counts),
           attrs: attrs
         }
       end
@@ -272,7 +280,7 @@ module RedmineOrgSync
           type: 'textarea',
           value: CGI.unescapeHTML(value),
           checked: false,
-          label: resolve_label(labels, body, match.begin(0), attrs),
+          label: resolve_label(labels, body, match, attrs, 'textarea', id_counts),
           attrs: attrs
         }
       end
@@ -285,6 +293,7 @@ module RedmineOrgSync
         next unless name
 
         multiple = /\bmultiple\b/i.match?(attrs)
+        select_label = resolve_label(labels, body, match, attrs, 'select', id_counts)
         options = []
         inner.scan(/<option\b([^>]*)>(.*?)<\/option>/im).each do |option_attrs, text|
           clean_text = CGI.unescapeHTML(text.gsub(/<[^>]+>/, '').strip)
@@ -296,6 +305,7 @@ module RedmineOrgSync
             value: raw_val.nil? ? clean_text : CGI.unescapeHTML(raw_val),
             checked: /\bselected\b/i.match?(option_attrs),
             label: clean_text,
+            group_label: select_label,
             attrs: option_attrs
           }
         end
@@ -321,28 +331,40 @@ module RedmineOrgSync
       source.to_enum(:scan, /<label\b([^>]*)>(.*?)<\/label>/im).each do
         match = Regexp.last_match
         attrs = match[1].to_s
-        text = CGI.unescapeHTML(match[2].gsub(/<[^>]+>/, ' ').gsub(/\s+/, ' ').strip)
+        raw_inner = match[2].to_s
+        control_count = raw_inner.scan(/<(?:input|select|textarea)\b/i).length
+        text = CGI.unescapeHTML(raw_inner.gsub(/<[^>]+>/, ' ').gsub(/\s+/, ' ').strip)
         list << {
           source: source,
           begin_pos: match.begin(0),
           end_pos: match.end(0),
           for_id: attribute(attrs, 'for'),
+          control_count: control_count,
           text: text
         }
       end
       list
     end
 
-    def resolve_label(labels, body, pos, attrs)
+    def resolve_label(labels, body, match, attrs, field_type, id_counts)
+      pos = match.begin(0)
       enclosing = labels.find do |lbl|
-        lbl[:source].equal?(body) && lbl[:begin_pos] <= pos && pos < lbl[:end_pos] && !lbl[:text].empty?
+        lbl[:source].equal?(body) && lbl[:begin_pos] <= pos && pos < lbl[:end_pos] &&
+          lbl[:control_count] <= 1 && !lbl[:text].empty?
       end
       return enclosing[:text] if enclosing
 
       id = attribute(attrs, 'id')
-      if id && !id.empty?
+      if id && !id.empty? && id_counts[id] <= 1
         by_for = labels.find { |lbl| lbl[:for_id] == id && !lbl[:text].empty? }
         return by_for[:text] if by_for
+      end
+
+      if %w[checkbox radio].include?(field_type)
+        after = body[match.end(0), 160].to_s
+        snippet = after.split(/<(?:input|select|textarea|label|br|p|div|tr|td|th|li|ul|ol|fieldset)\b|<\/(?:label|p|div|td|li|tr|fieldset|form)>/i).first.to_s
+        adjacent = CGI.unescapeHTML(snippet.gsub(/<[^>]+>/, ' ').gsub(/\A[\s:,\-–—]+|[\s:,\-–—]+\z/, '').gsub(/\s+/, ' ').strip)
+        return adjacent unless adjacent.empty?
       end
 
       nil
@@ -559,6 +581,8 @@ module RedmineOrgSync
         name: metadata[:name],
         description: metadata[:description_textile],
         notes: metadata[:installation_notes_textile],
+        install: metadata[:installation_notes_textile],
+        installation: metadata[:installation_notes_textile],
         install_notes: metadata[:installation_notes_textile],
         installation_notes: metadata[:installation_notes_textile],
         url: metadata[:website],
@@ -566,17 +590,28 @@ module RedmineOrgSync
         repository: metadata[:repository],
         repository_url: metadata[:repository]
       }
+      compat = compatibility_plan(form[:fields], metadata[:compatible_versions])
       scalar_changes = []
       form[:fields].each do |field|
-        next if %w[submit button reset image file checkbox radio option].include?(field[:type])
+        next if %w[submit button reset image file checkbox radio option hidden].include?(field[:type])
+        next if compat[:managed_names].include?(field[:name])
+
         suffix = field[:name].to_s[/\[([^\]]+)\]\z/, 1]
+        clean_lbl = field[:label].to_s.sub(/\s*\*\s*\z/, '').strip
         wanted = suffix ? target[suffix.to_sym] : nil
+        wanted ||= case clean_lbl
+                   when /\Aname\z/i then metadata[:name]
+                   when /\Adescription\z/i then metadata[:description_textile]
+                   when /\Ainstallation(?:\s+notes)?\z/i then metadata[:installation_notes_textile]
+                   when /\Awebsite\z/i then metadata[:website]
+                   when /\A(?:code\s+)?repository\z/i then metadata[:repository]
+                   when /\Acompatib/i then metadata[:compatible_versions].join(', ')
+                   end
         if wanted && normalize_newlines(field[:value]) != normalize_newlines(wanted)
           scalar_changes << [field[:name], wanted]
           log("PLAN plugin #{field[:name]}: updated")
         end
       end
-      compat = compatibility_plan(form[:fields], metadata[:compatible_versions])
       return {} if scalar_changes.empty? && !compat[:changed]
 
       { form: form, scalar_changes: scalar_changes, compatibility: compat }
@@ -593,12 +628,16 @@ module RedmineOrgSync
       end
 
       log_form_schema('plugin_version', form)
+      compat = compatibility_plan(form[:fields], metadata[:compatible_versions])
       scalar_changes = []
       has_explicit_version_field = form[:fields].any? { |f| f[:name].to_s.end_with?('[version]') || f[:name].to_s == 'version' }
       form[:fields].each do |field|
-        next if %w[submit button reset image file checkbox radio option].include?(field[:type])
+        next if %w[submit button reset image file checkbox radio option hidden].include?(field[:type])
+        next if compat[:managed_names].include?(field[:name])
+
         name = field[:name].to_s
         suffix = name[/\[([^\]]+)\]\z/, 1] || name
+        clean_lbl = field[:label].to_s.sub(/\s*\*\s*\z/, '').strip
         wanted = case suffix
                  when 'version', 'number'
                    metadata[:version]
@@ -606,27 +645,64 @@ module RedmineOrgSync
                    has_explicit_version_field ? nil : metadata[:version]
                  when 'description', 'changelog', 'notes', 'comment', 'comments'
                    metadata[:changelog_textile]
+                 when 'compatibility', 'compatible_versions', 'compatible_redmine_versions'
+                   metadata[:compatible_versions].join(', ')
                  when 'effective_date', 'release_date', 'released_on'
                    field[:value].to_s.strip.empty? ? Date.today.iso8601 : nil
                  end
+        wanted ||= metadata[:compatible_versions].join(', ') if clean_lbl.match?(/\Acompatib/i)
         if wanted && normalize_newlines(field[:value]) != normalize_newlines(wanted)
           scalar_changes << [name, wanted]
           log("PLAN version #{name}: #{wanted.lines.first.to_s.strip.inspect}")
         end
       end
-      compat = compatibility_plan(form[:fields], metadata[:compatible_versions])
       { form: form, scalar_changes: scalar_changes, compatibility: compat }
+    end
+
+    def version_branch_matches?(candidate_text, wanted_version)
+      str = candidate_text.to_s.strip
+      return false if str.empty?
+
+      major_minor = wanted_version.to_s.strip.sub(/\.(?:x|\*)\z/i, '')
+      return false if major_minor.empty?
+
+      str.match?(/(?<![0-9.])#{Regexp.escape(major_minor)}(?:\.x|\.\*)?(?![0-9.])/i)
     end
 
     def compatibility_plan(fields, wanted_versions)
       candidates = fields.select do |f|
         (f[:type] == 'checkbox' || (f[:type] == 'option' && f[:multiple])) && (
           f[:label].to_s.match?(/\b\d+\.\d+(?:\.x|\.\*)?\b/i) ||
-          f[:value].to_s.match?(/\A\d+\.\d+(?:\.x|\.\*)?\z/i) ||
-          f[:name].to_s.match?(/compat|redmine_version|version_ids/i)
+          f[:value].to_s.match?(/\A(?:redmine\s*)?\d+\.\d+(?:\.x|\.\*)?\z/i) ||
+          f[:name].to_s.match?(/compat|redmine_version|version_ids|branches/i) ||
+          f[:group_label].to_s.match?(/compat/i)
         )
       end
-      return { managed_names: [], selected_pairs: [], changed: false } if candidates.empty?
+
+      if candidates.empty?
+        single_select_options = fields.select do |f|
+          f[:type] == 'option' && !f[:multiple] && (
+            f[:name].to_s.match?(/compat|redmine_version/i) ||
+            f[:group_label].to_s.match?(/compat/i)
+          )
+        end
+        return { managed_names: [], selected_pairs: [], changed: false } if single_select_options.empty?
+
+        chosen = nil
+        wanted_versions.each do |wanted|
+          chosen = single_select_options.find do |opt|
+            version_branch_matches?(opt[:label], wanted) || version_branch_matches?(opt[:value], wanted)
+          end
+          break if chosen
+        end
+        return { managed_names: [], selected_pairs: [], changed: false } unless chosen
+
+        return {
+          managed_names: [chosen[:name]],
+          selected_pairs: [[chosen[:name], chosen[:value]]],
+          changed: !chosen[:checked]
+        }
+      end
 
       selected_pairs = []
       changed = false
@@ -634,8 +710,7 @@ module RedmineOrgSync
         label = field[:label].to_s
         val = field[:value].to_s
         should_check = wanted_versions.any? do |version|
-          pattern = /\b#{Regexp.escape(version)}\b/i
-          label.match?(pattern) || val.casecmp?(version)
+          version_branch_matches?(label, version) || version_branch_matches?(val, version)
         end
         selected_pairs << [field[:name], field[:value]] if should_check
         if field[:checked] != should_check
@@ -867,8 +942,9 @@ module RedmineOrgSync
 
     def log_form_schema(kind, form)
       fields_desc = form[:fields].map do |f|
+        val_part = %w[checkbox option radio].include?(f[:type]) ? "=#{f[:value]}" : ''
         lbl = f[:label] ? "(#{f[:label]})" : ''
-        "#{f[:name]}:#{f[:type]}#{lbl}"
+        "#{f[:name]}:#{f[:type]}#{val_part}#{lbl}"
       end.uniq.join(', ')
       log("Discovered #{kind} form: #{form[:method].upcase} #{form[:action]} [#{form[:enctype]}] fields=[#{fields_desc}]")
     end
@@ -942,7 +1018,14 @@ module RedmineOrgSync
 
     def self.report_failure(message, client = nil)
       clean = message.to_s.gsub(/[\r\n]+/, ' ').strip
-      warn clean
+      if ENV['GITHUB_ACTIONS'] == 'true'
+        if client
+          client.logs.select { |entry| entry.start_with?('Discovered ', 'WARN ') }.each do |schema_line|
+            puts "::warning::#{schema_line.gsub(/[\r\n]+/, ' ').slice(0, 900)}"
+          end
+        end
+        puts "::error::#{clean}"
+      end
       puts "::error::#{clean}" if ENV['GITHUB_ACTIONS'] == 'true'
       if (summary = ENV['GITHUB_STEP_SUMMARY']) && !summary.empty?
         File.open(summary, 'a') do |file|

@@ -471,4 +471,50 @@ class RedmineOrgSyncTest < ActiveSupport::TestCase
     assert_includes err.message, 'REDMINE_ORG_TOTP_SECRET'
     assert_includes err.message, '/my/twofa/totp/activate/confirm'
   end
+
+  def test_check_box_tag_adjacent_text_shared_ids_and_installation_label
+    edit_html = <<~HTML
+      <form action="/plugins/redmine_tg_chat" method="post">
+        <input type="hidden" name="authenticity_token" value="tok-edit" />
+        <input type="hidden" name="_method" value="patch" />
+        <p><label for="plugin_name">Name *</label><input id="plugin_name" type="text" name="plugin[name]" value="Redmine to Telegram Chat" /></p>
+        <p><label for="plugin_description">Description</label><textarea id="plugin_description" name="plugin[description]">h3. Features</textarea></p>
+        <p><label for="plugin_install_doc">Installation notes</label><textarea id="plugin_install_doc" name="plugin[install_doc]">Old install</textarea></p>
+      </form>
+    HTML
+
+    version_html = <<~HTML
+      <form action="/plugins/redmine_tg_chat/versions" method="post">
+        <input type="hidden" name="authenticity_token" value="tok-ver" />
+        <p><label for="version_version">Version *</label><input id="version_version" type="text" name="version[version]" value="" /></p>
+        <p><label for="version_description">Changelog</label><textarea id="version_description" name="version[description]"></textarea></p>
+        <p>
+          <label for="version_compatibility_">Compatibility *</label>
+          <input type="checkbox" id="version_compatibility_" name="version[compatibility][]" value="54" /> Redmine 7.1
+          <input type="checkbox" id="version_compatibility_" name="version[compatibility][]" value="53" /> 7.0.x
+          <input type="checkbox" id="version_compatibility_" name="version[compatibility][]" value="40" /> 4.2.x
+        </p>
+      </form>
+    HTML
+
+    client = RedmineOrgSync::Client.new(base_url: 'https://www.redmine.org', out: StringIO.new)
+    metadata = {
+      plugin_id: 'redmine_tg_chat',
+      version: '0.1.1',
+      name: 'Redmine to Telegram Chat',
+      website: 'https://github.com/mrpsycho/redmine_tg_chat',
+      repository: 'https://github.com/mrpsycho/redmine_tg_chat',
+      description_textile: 'h3. Features',
+      installation_notes_textile: '* Install plugin',
+      changelog_textile: '* Bug fixes',
+      compatible_versions: ['7.1.x', '7.0.x', '6.1.x']
+    }
+
+    plugin_plan = client.plan_plugin(StubResponse.new(edit_html), metadata)
+    assert_equal [['plugin[install_doc]', '* Install plugin']], plugin_plan[:scalar_changes]
+
+    ver_plan = client.plan_version(StubResponse.new(version_html), metadata)
+    assert_equal [['version[compatibility][]', '54'], ['version[compatibility][]', '53']],
+                 ver_plan[:compatibility][:selected_pairs]
+  end
 end
