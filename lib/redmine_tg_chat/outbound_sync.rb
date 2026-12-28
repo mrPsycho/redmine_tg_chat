@@ -36,6 +36,17 @@ module RedmineTgChat
       TgChatSyncedMessage.exists?([clauses.join(' AND '), *binds])
     end
 
+    def attachment_delivered_outbound?(issue_id:, attachment_id:)
+      return false unless issue_id && attachment_id
+
+      TgChatSyncedMessage.exists?([
+        'issue_id = ? AND direction = ? AND attachment_id = ? AND telegram_message_id IS NOT NULL',
+        issue_id, 'redmine_to_telegram', attachment_id
+      ]) || TgChatSyncedMessage.exists?(issue_id: issue_id,
+                                        direction: 'telegram_to_redmine',
+                                        attachment_id: attachment_id)
+    end
+
     def with_sync_lock(key)
       lock = @sync_locks_mutex.synchronize do
         @sync_locks[key] ||= Mutex.new
@@ -95,7 +106,12 @@ module RedmineTgChat
       return unless delivered || sent
 
       issue.attachments.each do |attachment|
-        send_attachment(client, topic, attachment)
+        journal_attachment = if defined?(JournalDetail) && JournalDetail.respond_to?(:table_exists?) && JournalDetail.table_exists?
+                               JournalDetail.exists?(property: 'attachment', prop_key: attachment.id.to_s)
+                             else
+                               false
+                             end
+        send_attachment(client, topic, attachment) unless journal_attachment
       end
 
       if TopicLifecycle.issue_closed?(issue)
@@ -106,12 +122,6 @@ module RedmineTgChat
       if e.error_code.to_i == 400 &&
          e.description.to_s.include?('file must be non-empty')
         raise TelegramClient::ApiError.new(400, e.description, retryable: true)
-      end
-      if topic_deleted_error?(e)
-        subscription = TgChatProjectSubscription.for_project(topic.issue.project)
-        fresh_topic = recreate_topic_for_deleted_topic(client, topic, subscription, topic.issue) if subscription
-        raise unless fresh_topic
-        return send_attachment(client, fresh_topic, attachment, journal: journal)
       end
       raise if e.retryable?
       if e.error_code.to_i == 400 && e.description.to_s.include?('not enough rights')
@@ -213,10 +223,14 @@ module RedmineTgChat
                              end
         each_detail = attachment_details.respond_to?(:find_each) ? attachment_details.method(:find_each) : lambda { |&block| attachment_details.each(&block) }
         each_detail.call do |detail|
+          if detail.respond_to?(:old_value) && detail.old_value.present? &&
+             (!detail.respond_to?(:value) || detail.value.blank?)
+            next
+          end
+
           attachment = Attachment.find_by(id: detail.prop_key)
           if attachment
-            delivered = delivered_outbound_message?(issue_id: issue.id, journal_id: journal.id,
-                                                    attachment_id: attachment.id)
+            delivered = attachment_delivered_outbound?(issue_id: issue.id, attachment_id: attachment.id)
             send_attachment(client, topic, attachment, journal: journal) unless delivered
           end
         end
@@ -321,10 +335,11 @@ module RedmineTgChat
     module_function :topic_name_changed?
 
     def send_attachment(client, topic, attachment, journal: nil)
-      delivered = delivered_outbound_message?(issue_id: topic.issue.id, journal_id: journal&.id,
-                                              attachment_id: attachment.id)
-      return if delivered
-      path = attachment.diskfile
+      with_sync_lock("attachment:#{attachment.id}") do
+        return if attachment_delivered_outbound?(issue_id: topic.issue.id,
+                                                 attachment_id: attachment.id)
+
+        path = attachment.diskfile
       return unless path && File.file?(path)
       disk_size = begin
         File.size(path)
@@ -338,7 +353,7 @@ module RedmineTgChat
         return
       end
       send_message_with_sync_claim(
-        sync_key: "out:att:#{attachment.id}:j:#{journal&.id || 0}",
+        sync_key: "out:att:#{attachment.id}",
         issue: topic.issue, topic: topic, journal: journal,
         attachment: attachment, direction: 'redmine_to_telegram'
       ) do
@@ -354,10 +369,16 @@ module RedmineTgChat
                                message_thread_id: topic.message_thread_id)
         end
       end
+      end
     rescue TelegramClient::ApiError => e
       if e.error_code.to_i == 400 &&
          e.description.to_s.include?('file must be non-empty')
         raise TelegramClient::ApiError.new(400, e.description, retryable: true)
+      end
+      if topic_deleted_error?(e)
+        subscription = TgChatProjectSubscription.for_project(topic.issue.project)
+        fresh_topic = recreate_topic_for_deleted_topic(client, topic, subscription, topic.issue) if subscription
+        return send_attachment(client, fresh_topic, attachment, journal: journal) if fresh_topic
       end
       raise if e.retryable?
       Rails.logger.warn("[redmine_tg_chat] attachment sync failed for attachment #{attachment&.id} (#{e.error_code}): #{e.description}")
@@ -462,6 +483,29 @@ module RedmineTgChat
             after_count = TgChatSyncedMessage.where(issue_id: issue.id, direction: 'redmine_to_telegram')
                                              .where.not(telegram_message_id: nil).count
             delivered += 1 if after_count > before_count
+          else
+            if Attachment.column_names.include?('created_on')
+              unsynced_initial = issue.attachments.any? do |attachment|
+                created_ok = attachment.respond_to?(:created_on) && attachment.created_on ? attachment.created_on <= latest : true
+                journaled = defined?(JournalDetail) && JournalDetail.respond_to?(:table_exists?) &&
+                            JournalDetail.table_exists? &&
+                            JournalDetail.exists?(property: 'attachment', prop_key: attachment.id.to_s)
+                created_ok && !journaled && !attachment_delivered_outbound?(issue_id: issue.id,
+                                                                               attachment_id: attachment.id)
+              end
+              if unsynced_initial
+                before_count = TgChatSyncedMessage.where(issue_id: issue.id, direction: 'redmine_to_telegram')
+                                                  .where.not(telegram_message_id: nil).count
+                begin
+                  sync_new_issue(issue.id)
+                rescue StandardError => e
+                  Rails.logger.warn("[redmine_tg_chat] catch-up issue attachment ##{issue.id} failed: #{TelegramClient.safe_error_message(e)}")
+                end
+                after_count = TgChatSyncedMessage.where(issue_id: issue.id, direction: 'redmine_to_telegram')
+                                                 .where.not(telegram_message_id: nil).count
+                delivered += 1 if after_count > before_count
+              end
+            end
           end
         end
 
@@ -502,7 +546,27 @@ module RedmineTgChat
           journal_row = TgChatSyncedMessage.find_by(sync_key: journal_key)
           journal_synced = journal_row && (journal_row.telegram_message_id.present? ||
             (journal_row.telegram_message_id.nil? && journal_row.updated_at > 2.minutes.ago))
-          next if journal_synced
+          if journal_synced
+            unsynced_attachment = if journal.respond_to?(:details)
+                                    journal.details.where(property: 'attachment').any? do |detail|
+                                      next false unless detail.value.present?
+                                      attachment = Attachment.find_by(id: detail.prop_key)
+                                      next false unless attachment
+                                      created_ok = if Attachment.column_names.include?('created_on') && attachment.respond_to?(:created_on)
+                                                     attachment.created_on.nil? || attachment.created_on <= latest
+                                                   else
+                                                     true
+                                                   end
+                                      created_ok && !attachment_delivered_outbound?(issue_id: issue.id,
+                                                                                    attachment_id: attachment.id)
+                                    end
+                                  else
+                                    false
+                                  end
+            unless unsynced_attachment
+              next
+            end
+          end
           before_count = TgChatSyncedMessage.where(journal_id: journal.id,
                                                    direction: 'redmine_to_telegram')
                                             .where.not(telegram_message_id: nil).count

@@ -1,0 +1,63 @@
+name: CI and security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 6 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby: ['3.2', '3.3', '3.4']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ matrix.ruby }}
+          bundler-cache: false
+      - name: Install test dependencies
+        run: |
+          gem install --no-document activejob -v '~> 7.2.0'
+          gem install --no-document activerecord -v '~> 7.2.0'
+          gem install --no-document activesupport -v '~> 7.2.0'
+          gem install --no-document sqlite3
+          gem install --no-document minitest -v '~> 5.25'
+      - name: Run test suite
+        run: ./bin/test
+      - name: Validate redmine.org sync metadata
+        run: ./bin/sync_redmine_org --check
+
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.4'
+          bundler-cache: false
+      - name: Run repository security audit
+        run: ./bin/security_audit
+      - name: Install and run Brakeman
+        run: |
+          gem install --no-document brakeman
+          brakeman --no-pager --force --rails7 -x ForgerySetting
+      - name: Install pinned Gitleaks
+        run: |
+          curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.30.0/gitleaks_8.30.0_linux_x64.tar.gz | tar -xz gitleaks
+          ./gitleaks git --redact --no-banner .
+      - name: Trivy filesystem scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scanners: vuln,secret,misconfig
+          severity: HIGH,CRITICAL
+          exit-code: '1'

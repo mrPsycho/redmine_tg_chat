@@ -74,7 +74,7 @@ module RedmineTgChat
       end
 
       text = message['text'] || message[:text] || message['caption'] || message[:caption]
-      command_match = text.to_s.strip.match(%r{\A/(start_conversation|stop_conversation|reply|note|status|assign|watch|help)(?:@([^\s]+))?(?:\s+(.*))?\z}mi)
+      command_match = extract_bot_command(message)
 
       if command_match
         command = command_match[1].downcase
@@ -107,6 +107,70 @@ module RedmineTgChat
       return unless topic.conversation_active?
 
       sync_conversation_message(topic, issue, message, from, text, telegram_message_id)
+    end
+
+    def extract_bot_command(message)
+      forwarded_key = %w[forward_origin forward_date forward_from forward_from_chat forward_sender_name].any? do |key|
+        message.key?(key) || message.key?(key.to_sym)
+      end
+      return nil if forwarded_key
+
+      text_key_present = message.key?('text') || message.key?(:text)
+      caption_key_present = message.key?('caption') || message.key?(:caption)
+
+      body_kind = if text_key_present
+                    'text'
+                  elsif caption_key_present
+                    'caption'
+                  end
+      return nil unless body_kind
+
+      raw_text = if body_kind == 'text'
+                   message['text'] || message[:text]
+                 else
+                   message['caption'] || message[:caption]
+                 end
+      return nil unless raw_text.is_a?(String)
+
+      command_match = raw_text.rstrip.match(%r{\A/(start_conversation|stop_conversation|reply|note|status|assign|watch|help)(?:@([^\s]+))?(?:\s+(.*))?\z}mi)
+      return nil unless command_match
+
+      entities_key = body_kind == 'text' ? 'entities' : 'caption_entities'
+      entities_key_present = message.key?(entities_key) || message.key?(entities_key.to_sym)
+      return command_match unless entities_key_present
+
+      entities = message[entities_key] || message[entities_key.to_sym]
+      return command_match if entities.nil?
+      return nil unless entities.is_a?(Array)
+
+      command = command_match[1]
+      suffix = command_match[2]
+      command_token = "/#{command}#{suffix.present? ? "@#{suffix}" : ''}"
+      cmd_len = command_token.encode(Encoding::UTF_16LE).bytesize / 2
+
+      blocked_types = %w[code pre blockquote expandable_blockquote spoiler]
+      overlapping_block = entities.any? do |entity|
+        next false unless entity.is_a?(Hash)
+
+        offset = entity['offset'] || entity[:offset]
+        length = entity['length'] || entity[:length]
+        type = entity['type'] || entity[:type]
+        offset.is_a?(Numeric) && length.is_a?(Numeric) &&
+          offset < cmd_len && (offset + length) > 0 && blocked_types.include?(type.to_s)
+      end
+      return nil if overlapping_block
+
+      bot_command = entities.any? do |entity|
+        next false unless entity.is_a?(Hash)
+
+        type = entity['type'] || entity[:type]
+        offset = entity['offset'] || entity[:offset]
+        length = entity['length'] || entity[:length]
+        type.to_s == 'bot_command' && offset == 0 && length == cmd_len
+      end
+      return nil unless bot_command
+
+      command_match
     end
 
     def start_conversation(topic, issue, chat_id, thread_id)

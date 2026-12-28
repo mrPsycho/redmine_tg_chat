@@ -2,7 +2,7 @@ Redmine::Plugin.register :redmine_tg_chat do
   name 'Redmine TG Chat'
   author 'mrpsycho'
   description 'Telegram chat integration for Redmine issues'
-  version '0.1.0'
+  version '0.1.1'
   url 'https://github.com/mrpsycho/redmine_tg_chat'
   requires_redmine version_or_higher: '5.0.0'
 

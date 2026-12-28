@@ -10,14 +10,25 @@ Redmine TG Chat connects Redmine projects and issues with Telegram supergroup fo
 - Optionally enables bidirectional conversation mode for a topic:
   - `/start_conversation` enables Telegram-to-Redmine notes.
   - `/stop_conversation` pauses Telegram-to-Redmine notes.
+  - `/reply <text>` posts a public Redmine comment.
+  - `/note <text>` posts a private Redmine internal note.
   - `/status` shows the current status and allowed statuses.
   - `/status <value>` changes the issue status when allowed for the mapped or fallback user.
+  - `/assign [target]` shows assignees or assigns `me`, a user, or `none`.
   - `/watch` adds the mapped Redmine user as an issue watcher.
   - `/help` lists the available commands.
 - Maps Telegram usernames to Redmine users through My account preferences.
 - Uses a fallback `telegram_bot` Redmine user when a Telegram sender has no mapping or account.
 - Prevents duplicate synchronization with a synced-message record for Telegram and Redmine events.
 - Runs synchronization jobs through ActiveJob, which can use Solid Queue or another configured queue backend.
+
+## Continuous Integration & redmine.org Auto-Sync
+
+GitHub Actions runs automated tests for Ruby 3.2, 3.3, and 3.4 in `.github/workflows/ci.yml`. The `bin/security_audit` script validates Ruby and ERB syntax, scans the application for unsafe execution and SQL patterns, checks authentication guards and leaked secrets, and is also run by CI. Brakeman, Gitleaks, and Trivy provide additional security checks.
+
+The `.github/workflows/redmine_org_sync.yml` workflow validates and synchronizes the plugin metadata and version to `https://www.redmine.org/plugins/redmine_tg_chat` after relevant pushes, tags, releases, or manual runs. Configure repository secrets `REDMINE_ORG_USERNAME` and `REDMINE_ORG_PASSWORD`, or set `REDMINE_ORG_SESSION_COOKIE` instead when the account requires 2FA. The `_redmine_session` cookie is only an alternative login mechanism and must remain secret.
+
+Run `./bin/sync_redmine_org --check` offline, `./bin/sync_redmine_org --render` to inspect generated Textile, or `./bin/sync_redmine_org --dry-run` to inspect live planned changes without submitting them.
 
 ## Compatibility
 

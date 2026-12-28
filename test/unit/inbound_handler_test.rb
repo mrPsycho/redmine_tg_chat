@@ -272,6 +272,183 @@ class InboundHandlerTest < ActiveSupport::TestCase
     client.verify
   end
 
+  def test_inline_code_status_is_not_executed
+    client = Minitest::Mock.new
+    payload = message('/status Closed', 'entities' => [{ 'offset' => 0, 'length' => 14, 'type' => 'code' }])
+
+    with_topic_lookup do
+      RedmineTgChat::TelegramClient.stub(:new, client) do
+        RedmineTgChat::InboundHandler.process_update(payload)
+      end
+    end
+
+    assert_equal 'New', @issue.status.name
+    assert_equal 0, @issue.journal_count
+    client.verify
+  end
+
+  def test_pre_status_is_not_executed
+    client = Minitest::Mock.new
+    payload = message('/status Closed', 'entities' => [{ 'offset' => 0, 'length' => 14, 'type' => 'pre' }])
+
+    with_topic_lookup do
+      RedmineTgChat::TelegramClient.stub(:new, client) do
+        RedmineTgChat::InboundHandler.process_update(payload)
+      end
+    end
+
+    assert_equal 'New', @issue.status.name
+    assert_equal 0, @issue.journal_count
+    client.verify
+  end
+
+  def test_inline_code_status_without_arguments_is_not_executed
+    payload = message('/status', 'entities' => [{ 'offset' => 0, 'length' => 7, 'type' => 'code' }])
+
+    with_topic_lookup do
+      RedmineTgChat::InboundHandler.process_update(payload)
+    end
+
+    assert_equal 'New', @issue.status.name
+  end
+
+  def test_blockquotes_with_bot_command_are_not_executed
+    %w[blockquote expandable_blockquote].each do |type|
+      client = Minitest::Mock.new
+      payload = message('/status Closed', 'entities' => [
+        { 'offset' => 0, 'length' => 7, 'type' => 'bot_command' },
+        { 'offset' => 0, 'length' => 14, 'type' => type }
+      ])
+
+      with_topic_lookup do
+        RedmineTgChat::TelegramClient.stub(:new, client) do
+          RedmineTgChat::InboundHandler.process_update(payload)
+        end
+      end
+
+      assert_equal 'New', @issue.status.name
+      assert_equal 0, @issue.journal_count
+      client.verify
+    end
+  end
+
+  def test_forwarded_status_with_bot_command_is_not_executed
+    %w[forward_origin forward_date].each do |forward_key|
+      client = Minitest::Mock.new
+      payload = message('/status Closed', forward_key => forward_key == 'forward_origin' ? {} : '2026-12-28',
+                        'entities' => [{ 'offset' => 0, 'length' => 7, 'type' => 'bot_command' }])
+
+      with_topic_lookup do
+        RedmineTgChat::TelegramClient.stub(:new, client) do
+          RedmineTgChat::InboundHandler.process_update(payload)
+        end
+      end
+
+      assert_equal 'New', @issue.status.name
+      assert_equal 0, @issue.journal_count
+      client.verify
+    end
+  end
+
+  def test_wrapped_status_in_active_conversation_is_synced_as_note
+    @topic.conversation_active = true
+    fallback = Struct.new(:id, :anonymous?).new(99, false)
+    payload = message('/status Closed', 'entities' => [{ 'offset' => 0, 'length' => 14, 'type' => 'code' }])
+
+    TgChatUserMapping.stub(:find_user_by_telegram_username, nil) do
+      RedmineTgChat::Configuration.stub(:fallback_bot_user, fallback) do
+        with_topic_lookup do
+          RedmineTgChat::InboundHandler.process_update(payload)
+        end
+      end
+    end
+
+    assert_equal 'New', @issue.status.name
+    assert_equal 1, @issue.journal_count
+    assert_includes @issue.journal_notes.first, '/status Closed'
+  end
+
+  def test_real_status_bot_command_changes_status
+    client = Minitest::Mock.new
+    client.expect :send_message, { 'message_id' => 40 }, [chat_id: '-1001', text: 'Issue #42 status changed to Closed.', message_thread_id: 100]
+    payload = message('/status Closed', 'entities' => [{ 'offset' => 0, 'length' => 7, 'type' => 'bot_command' }])
+
+    TgChatUserMapping.stub(:find_user_by_telegram_username, nil) do
+      RedmineTgChat::Configuration.stub(:fallback_bot_user, Struct.new(:anonymous?).new(false)) do
+        with_topic_lookup do
+          RedmineTgChat::TelegramClient.stub(:new, client) do
+            RedmineTgChat::InboundHandler.process_update(payload)
+          end
+        end
+      end
+    end
+
+    assert_equal 'Closed', @issue.status.name
+    client.verify
+  end
+
+  def test_real_reply_with_inline_code_in_arguments
+    client = Minitest::Mock.new
+    client.expect :send_message, { 'message_id' => 41 }, [chat_id: '-1001', text: 'Public reply posted to Redmine issue #42.', message_thread_id: 100]
+    text = '/reply check `config.yml`'
+    payload = message(text, 'entities' => [
+      { 'offset' => 0, 'length' => 6, 'type' => 'bot_command' },
+      { 'offset' => 13, 'length' => 12, 'type' => 'code' }
+    ])
+
+    fallback = Struct.new(:id, :anonymous?).new(99, false)
+    TgChatUserMapping.stub(:find_user_by_telegram_username, nil) do
+      RedmineTgChat::Configuration.stub(:fallback_bot_user, fallback) do
+        with_topic_lookup do
+          RedmineTgChat::TelegramClient.stub(:new, client) do
+            RedmineTgChat::InboundHandler.process_update(payload)
+          end
+        end
+      end
+    end
+
+    assert_equal ["check `config.yml`\n[Telegram: Alice (@alice)]"], @issue.journal_notes
+    client.verify
+  end
+
+  def test_caption_note_bot_command_and_caption_code
+    client = Minitest::Mock.new
+    client.expect :send_message, { 'message_id' => 42 }, [chat_id: '-1001', text: '🔒 Private note saved to Redmine issue #42.', message_thread_id: 100]
+    payload = message(nil,
+      'caption' => '/note internal',
+      'document' => { 'file_id' => 'd-caption', 'file_name' => 'spec.pdf', 'mime_type' => 'application/pdf' },
+      'caption_entities' => [{ 'offset' => 0, 'length' => 5, 'type' => 'bot_command' }])
+
+    fallback = Struct.new(:id, :anonymous?).new(99, false)
+    TgChatUserMapping.stub(:find_user_by_telegram_username, nil) do
+      RedmineTgChat::Configuration.stub(:fallback_bot_user, fallback) do
+        RedmineTgChat::InboundHandler.stub(:create_attachment, nil) do
+          with_topic_lookup do
+            RedmineTgChat::TelegramClient.stub(:new, client) do
+              RedmineTgChat::InboundHandler.process_update(payload)
+            end
+          end
+        end
+      end
+    end
+
+    assert_equal ["internal\n[Telegram: Alice (@alice)]"], @issue.journal_notes
+    client.verify
+
+    @issue = FakeIssue.new(status: @status, statuses: [@status, @closed])
+    @topic.issue = @issue
+    code_payload = message(nil,
+      'caption' => '/note internal',
+      'caption_entities' => [{ 'offset' => 0, 'length' => 14, 'type' => 'code' }])
+
+    with_topic_lookup do
+      RedmineTgChat::InboundHandler.process_update(code_payload)
+    end
+
+    assert_equal 'New', @issue.status.name
+    assert_equal 0, @issue.journal_count
+  end
+
   def test_watch_adds_mapped_user
     user = Struct.new(:id).new(12)
     client = Minitest::Mock.new

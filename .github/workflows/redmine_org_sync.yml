@@ -1,0 +1,78 @@
+name: Synchronize redmine.org plugin metadata
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - init.rb
+      - README.md
+      - CHANGELOG.md
+      - .github/redmine_org.yml
+      - script/redmine_org_sync.rb
+      - bin/sync_redmine_org
+      - .github/workflows/redmine_org_sync.yml
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Render and plan changes without submitting
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: redmine-org-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.4'
+          bundler-cache: false
+
+      - name: Install test dependencies
+        run: |
+          gem install --no-document activejob -v '~> 7.2.0'
+          gem install --no-document activerecord -v '~> 7.2.0'
+          gem install --no-document activesupport -v '~> 7.2.0'
+          gem install --no-document sqlite3
+          gem install --no-document minitest -v '~> 5.25'
+
+      - name: Run focused unit test
+        run: ./bin/test test/unit/redmine_org_sync_test.rb
+      - name: Run security audit
+        run: ./bin/security_audit
+      - name: Validate metadata offline
+        run: ./bin/sync_redmine_org --check
+
+      - name: Dry run
+        if: ${{ inputs.dry_run == true }}
+        env:
+          REDMINE_ORG_USERNAME: ${{ secrets.REDMINE_ORG_USERNAME }}
+          REDMINE_ORG_PASSWORD: ${{ secrets.REDMINE_ORG_PASSWORD }}
+          REDMINE_ORG_SESSION_COOKIE: ${{ secrets.REDMINE_ORG_SESSION_COOKIE }}
+        run: ./bin/sync_redmine_org --dry-run
+
+      - name: Sync pushes without requiring credentials
+        if: ${{ inputs.dry_run != true && github.event_name == 'push' }}
+        env:
+          REDMINE_ORG_USERNAME: ${{ secrets.REDMINE_ORG_USERNAME }}
+          REDMINE_ORG_PASSWORD: ${{ secrets.REDMINE_ORG_PASSWORD }}
+          REDMINE_ORG_SESSION_COOKIE: ${{ secrets.REDMINE_ORG_SESSION_COOKIE }}
+        run: ./bin/sync_redmine_org --sync --skip-if-unconfigured
+
+      - name: Sync release or manual run
+        if: ${{ inputs.dry_run != true && (github.event_name == 'release' || github.event_name == 'workflow_dispatch') }}
+        env:
+          REDMINE_ORG_USERNAME: ${{ secrets.REDMINE_ORG_USERNAME }}
+          REDMINE_ORG_PASSWORD: ${{ secrets.REDMINE_ORG_PASSWORD }}
+          REDMINE_ORG_SESSION_COOKIE: ${{ secrets.REDMINE_ORG_SESSION_COOKIE }}
+        run: ./bin/sync_redmine_org --sync --require-credentials

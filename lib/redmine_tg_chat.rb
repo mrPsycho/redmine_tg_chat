@@ -106,6 +106,8 @@ module RedmineTgChat
   def self.apply_patches!
     require_relative 'redmine_tg_chat/patches/issue_patch'
     require_relative 'redmine_tg_chat/patches/journal_patch'
+    require_relative 'redmine_tg_chat/patches/journal_detail_patch'
+    require_relative 'redmine_tg_chat/patches/attachment_patch'
     require_relative 'redmine_tg_chat/patches/user_preference_patch'
     require_relative 'redmine_tg_chat/patches/projects_helper_patch'
     require_relative 'redmine_tg_chat/patches/setting_patch'
@@ -113,6 +115,8 @@ module RedmineTgChat
 
     Issue.include(Patches::IssuePatch) unless Issue.included_modules.include?(Patches::IssuePatch)
     Journal.include(Patches::JournalPatch) unless Journal.included_modules.include?(Patches::JournalPatch)
+    JournalDetail.include(Patches::JournalDetailPatch) if defined?(JournalDetail) && !JournalDetail.included_modules.include?(Patches::JournalDetailPatch)
+    Attachment.include(Patches::AttachmentPatch) if defined?(Attachment) && !Attachment.included_modules.include?(Patches::AttachmentPatch)
     UserPreference.include(Patches::UserPreferencePatch) unless UserPreference.included_modules.include?(Patches::UserPreferencePatch)
     ProjectsHelper.prepend(Patches::ProjectsHelperPatch) unless ProjectsHelper.ancestors.include?(Patches::ProjectsHelperPatch)
     Setting.include(Patches::SettingPatch) unless Setting.included_modules.include?(Patches::SettingPatch)

@@ -1,0 +1,12 @@
+plugin_id: redmine_tg_chat
+base_url: https://www.redmine.org
+name: Redmine to Telegram Chat
+website: https://github.com/mrpsycho/redmine_tg_chat
+repository: https://github.com/mrpsycho/redmine_tg_chat
+compatible_redmine_versions:
+  - 7.1.x
+  - 7.0.x
+  - 6.1.x
+  - 6.0.x
+  - 5.1.x
+  - 5.0.x

@@ -409,6 +409,216 @@ class OutboundSyncTest < ActiveSupport::TestCase
     client.verify
   end
 
+  def test_mail_reply_attachment_is_synced_after_journal_text
+    project = Project.create!(name: 'Reply Attachment Project', identifier: 'reply-att')
+    issue = Issue.create!(project_id: project.id, subject: 'Reply Attachment Issue',
+                          description: 'Initial body')
+
+    subscription = TgChatProjectSubscription.create!(
+      project_id: project.id, chat_id: '-100reply', enabled: true,
+      auto_create_topics: true, replicate_journals: true
+    )
+    TgChatIssueTopic.create!(issue: issue, project: project, chat_id: '-100reply',
+                             message_thread_id: 9100,
+                             conversation_active: true)
+    journal = Journal.create!(journalized_type: 'Issue', journalized_id: issue.id,
+                              user_id: nil, notes: 'Email reply text', created_on: Time.current)
+
+    sent_messages = []
+    sent_photos = []
+    client = Object.new
+    client.define_singleton_method(:send_message) do |chat_id:, text:, message_thread_id:|
+      sent_messages << [chat_id, text, message_thread_id]
+      { 'message_id' => 9201 }
+    end
+    client.define_singleton_method(:send_photo) do |chat_id:, file_path:, filename:, content_type:, message_thread_id:|
+      sent_photos << [chat_id, file_path, filename, content_type, message_thread_id]
+      { 'message_id' => 9202 }
+    end
+
+    RedmineTgChat::TelegramClient.stub(:new, client) do
+      RedmineTgChat::Formatter.stub(:journal_message, 'Email reply text') do
+        RedmineTgChat::OutboundSync.sync_journal(journal.id)
+      end
+    end
+
+    assert_equal 1, sent_messages.length
+
+    Tempfile.create(['reply', '.png']) do |file|
+      file.binmode
+      file.write("\x89PNG")
+      file.flush
+      ActiveJob::Base.queue_adapter.enqueued_jobs.clear
+      attachment = Attachment.create!(container_type: 'Issue', container_id: issue.id,
+                                      filename: 'image.png', disk_filename: file.path,
+                                      filesize: file.size, content_type: 'image/png',
+                                      created_on: Time.current)
+      # Issue already has a journal, so AttachmentPatch must not enqueue TgChatCreateTopicJob
+      assert_empty ActiveJob::Base.queue_adapter.enqueued_jobs.select { |j| j[:job] == TgChatCreateTopicJob }
+
+      JournalDetail.create!(journal_id: journal.id, property: 'attachment',
+                            prop_key: attachment.id.to_s, value: 'image.png')
+      # JournalDetailPatch must enqueue TgChatSyncJournalJob for the late-attached screenshot
+      enqueued = ActiveJob::Base.queue_adapter.enqueued_jobs.select { |j| j[:job] == TgChatSyncJournalJob }
+      assert_equal [journal.id], enqueued.map { |j| j[:args].first }
+
+      RedmineTgChat::TelegramClient.stub(:new, client) do
+        RedmineTgChat::Formatter.stub(:journal_message, 'Email reply text') do
+          2.times { RedmineTgChat::OutboundSync.sync_journal(journal.id) }
+        end
+      end
+
+      assert_equal 1, sent_messages.length
+      assert_equal 1, sent_photos.length
+      assert_equal 'image.png', sent_photos.first[2]
+      assert_equal attachment.id,
+                   TgChatSyncedMessage.find_by(sync_key: "out:att:#{attachment.id}")&.attachment_id
+    end
+  ensure
+    TgChatSyncedMessage.where(issue_id: issue&.id).delete_all if issue&.id
+    TgChatIssueTopic.where(issue_id: issue&.id).delete_all if issue&.id
+    TgChatProjectSubscription.where(project_id: project&.id).delete_all if project&.id
+    JournalDetail.where(journal_id: journal&.id).delete_all if journal&.id
+    Journal.where(journalized_id: issue&.id).delete_all if issue&.id
+    Attachment.where(container_type: 'Issue', container_id: issue&.id).delete_all if issue&.id
+    issue&.destroy! if issue&.persisted?
+    project&.destroy! if project&.persisted?
+  end
+
+  def test_mail_issue_attachment_created_after_initial_sync_is_not_duplicated
+    project = Project.create!(name: 'Issue Attachment Project', identifier: 'issue-att')
+    TgChatProjectSubscription.create!(
+      project_id: project.id, chat_id: '-100issue', enabled: true,
+      auto_create_topics: true, replicate_journals: true
+    )
+    issue = Issue.create!(project_id: project.id, subject: 'Issue Attachment',
+                          description: 'Initial issue body')
+
+    sent_messages = []
+    sent_documents = []
+    client = Object.new
+    client.define_singleton_method(:create_forum_topic) do |chat_id:, name:|
+      { 'message_thread_id' => 9300 }
+    end
+    client.define_singleton_method(:send_message) do |chat_id:, text:, message_thread_id:|
+      sent_messages << [chat_id, text, message_thread_id]
+      { 'message_id' => 9301 }
+    end
+    client.define_singleton_method(:send_document) do |chat_id:, file_path:, filename:, content_type:, message_thread_id:|
+      sent_documents << [chat_id, file_path, filename, content_type, message_thread_id]
+      { 'message_id' => 9302 }
+    end
+
+    RedmineTgChat::TelegramClient.stub(:new, client) do
+      RedmineTgChat::Formatter.stub(:issue_message, 'Initial issue body') do
+        RedmineTgChat::Formatter.stub(:topic_title, 'Issue Attachment') do
+          RedmineTgChat::OutboundSync.sync_new_issue(issue.id)
+        end
+      end
+    end
+
+    assert_equal 1, TgChatIssueTopic.where(issue_id: issue.id).count
+    assert_equal 1, sent_messages.length
+
+    Tempfile.create(['initial', '.pdf']) do |file|
+      file.write('PDF')
+      file.flush
+      ActiveJob::Base.queue_adapter.enqueued_jobs.clear
+      attachment = Attachment.create!(container_type: 'Issue', container_id: issue.id,
+                                      filename: 'initial.pdf', disk_filename: file.path,
+                                      filesize: file.size, content_type: 'application/pdf',
+                                      created_on: Time.current)
+      enqueued = ActiveJob::Base.queue_adapter.enqueued_jobs.select { |j| j[:job] == TgChatCreateTopicJob }
+      assert_equal [issue.id], enqueued.map { |j| j[:args].first }
+
+      RedmineTgChat::TelegramClient.stub(:new, client) do
+        2.times { RedmineTgChat::OutboundSync.sync_new_issue(issue.id) }
+      end
+
+      assert_equal 1, TgChatIssueTopic.where(issue_id: issue.id).count
+      assert_equal 1, sent_messages.length
+      assert_equal 1, sent_documents.length
+      assert_equal attachment.id,
+                   TgChatSyncedMessage.find_by(sync_key: "out:att:#{attachment.id}")&.attachment_id
+    end
+  ensure
+    TgChatSyncedMessage.where(issue_id: issue&.id).delete_all if issue&.id
+    TgChatIssueTopic.where(issue_id: issue&.id).delete_all if issue&.id
+    Attachment.where(container_type: 'Issue', container_id: issue&.id).delete_all if issue&.id
+    TgChatProjectSubscription.where(project_id: project&.id).delete_all if project&.id
+    issue&.destroy! if issue&.persisted?
+    project&.destroy! if project&.persisted?
+  end
+
+  def test_retry_unsynced_catches_attachment_for_synced_journal_text
+    project = Project.create!(name: 'Retry Attachment Project', identifier: 'retry-att')
+    issue = Issue.create!(project_id: project.id, subject: 'Retry Attachment Issue',
+                          description: 'Initial body', created_on: 1.hour.ago)
+    subscription = TgChatProjectSubscription.create!(
+      project_id: project.id, chat_id: '-100retry', enabled: true,
+      auto_create_topics: true, replicate_journals: true
+    )
+    subscription.update_column(:created_at, 2.days.ago)
+    TgChatIssueTopic.create!(issue: issue, project: project, chat_id: '-100retry',
+                             message_thread_id: 9400,
+                             conversation_active: true)
+    TgChatSyncedMessage.create!(issue: issue, chat_id: '-100retry',
+                                message_thread_id: 9400, telegram_message_id: 9400,
+                                direction: 'redmine_to_telegram', sync_key: "out:issue:#{issue.id}")
+    journal = Journal.create!(journalized_type: 'Issue', journalized_id: issue.id,
+                              notes: 'Text already sent', created_on: 1.hour.ago)
+    TgChatSyncedMessage.create!(issue: issue, journal: journal, chat_id: '-100retry',
+                                message_thread_id: 9400, telegram_message_id: 9401,
+                                direction: 'redmine_to_telegram', sync_key: "out:journal:#{journal.id}")
+
+    sent_messages = []
+    sent_photos = []
+    client = Object.new
+    client.define_singleton_method(:send_message) do |chat_id:, text:, message_thread_id:|
+      sent_messages << [chat_id, text, message_thread_id]
+      { 'message_id' => 9402 }
+    end
+    client.define_singleton_method(:send_photo) do |chat_id:, file_path:, filename:, content_type:, message_thread_id:|
+      sent_photos << [chat_id, file_path, filename, content_type, message_thread_id]
+      { 'message_id' => 9403 }
+    end
+
+    Tempfile.create(['retry', '.png']) do |file|
+      file.binmode
+      file.write("\x89PNG")
+      file.flush
+      attachment = Attachment.create!(container_type: 'Issue', container_id: issue.id,
+                                      filename: 'retry.png', disk_filename: file.path,
+                                      filesize: file.size, content_type: 'image/png',
+                                      created_on: Time.current)
+      JournalDetail.create!(journal_id: journal.id, property: 'attachment',
+                            prop_key: attachment.id.to_s, value: 'retry.png')
+      assert_not_nil journal.issue
+      assert File.file?(attachment.diskfile)
+
+      RedmineTgChat::TelegramClient.stub(:new, client) do
+        RedmineTgChat::Formatter.stub(:journal_message, 'Text already sent') do
+          delivered = RedmineTgChat::OutboundSync.retry_unsynced!(since: 1.day.ago,
+                                                                  grace_period: 0)
+          assert delivered >= 1
+        end
+      end
+
+      assert_empty sent_messages
+      assert_equal 1, sent_photos.length
+      assert_not_nil TgChatSyncedMessage.find_by(sync_key: "out:att:#{attachment.id}")
+    end
+  ensure
+    TgChatSyncedMessage.where(issue_id: issue&.id).delete_all if issue&.id
+    TgChatIssueTopic.where(issue_id: issue&.id).delete_all if issue&.id
+    JournalDetail.where(journal_id: journal&.id).delete_all if journal&.id
+    Journal.where(journalized_id: issue&.id).delete_all if issue&.id
+    Attachment.where(container_type: 'Issue', container_id: issue&.id).delete_all if issue&.id
+    TgChatProjectSubscription.where(project_id: project&.id).delete_all if project&.id
+    issue&.destroy! if issue&.persisted?
+    project&.destroy! if project&.persisted?
+  end
+
   def test_topic_not_modified_is_ignored
     detail = Struct.new(:property, :prop_key).new('attr', 'subject')
     journal = Struct.new(:issue, :private_notes?, :journalized_type, :id, :details, keyword_init: true).new(

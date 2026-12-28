@@ -1,0 +1,28 @@
+#!/bin/sh
+set -eu
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$ROOT"
+
+if command -v ruby >/dev/null 2>&1; then
+  exec ruby script/security_audit.rb "$@"
+fi
+
+if command -v docker >/dev/null 2>&1; then
+  CONTAINER=docker
+elif command -v podman >/dev/null 2>&1; then
+  CONTAINER=podman
+else
+  echo "Ruby is unavailable and neither Docker nor Podman is installed." >&2
+  exit 127
+fi
+
+if ! $CONTAINER image inspect redmine_tg_chat-test:ruby3.4 >/dev/null 2>&1; then
+  $CONTAINER build -t redmine_tg_chat-test:ruby3.4 -f test/Dockerfile.test .
+fi
+
+exec $CONTAINER run --rm \
+  -v "$ROOT:/workspace:Z" \
+  -w /workspace \
+  redmine_tg_chat-test:ruby3.4 \
+  ruby script/security_audit.rb "$@"

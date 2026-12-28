@@ -10,6 +10,7 @@ require 'active_record'
 require 'active_job'
 require 'sqlite3'
 require 'logger'
+require 'tempfile'
 
 require 'minitest/autorun'
 require 'minitest/mock'
@@ -79,9 +80,16 @@ class User < ActiveRecord::Base
 end
 
 class Project < ActiveRecord::Base
+  def module_enabled?(_name)
+    TgChatProjectSubscription.where(project_id: id, enabled: true).exists?
+  end
 end
 
 class Issue < ActiveRecord::Base
+  belongs_to :project, optional: true
+  has_many :journals, as: :journalized
+  has_many :attachments, as: :container
+
   def closed?
     return true if closed_on.present?
     return false unless respond_to?(:status) && status
@@ -99,6 +107,13 @@ class Issue < ActiveRecord::Base
 end
 
 class Journal < ActiveRecord::Base
+  has_many :details, class_name: 'JournalDetail', dependent: :destroy
+
+  belongs_to :issue, foreign_key: :journalized_id, optional: true
+end
+
+class JournalDetail < ActiveRecord::Base
+  belongs_to :journal
 end
 
 class IssueStatus < ActiveRecord::Base
@@ -114,6 +129,13 @@ class UserPreference < ActiveRecord::Base
 end
 
 class Attachment < ActiveRecord::Base
+  def diskfile
+    disk_filename.present? ? disk_filename : filename
+  end
+
+  def image?
+    content_type.to_s.start_with?('image/')
+  end
 end
 
 class ApplicationController
@@ -158,6 +180,7 @@ ActiveRecord::Schema.define do
     t.integer :project_id
     t.integer :status_id
     t.string :subject
+    t.text :description
     t.datetime :closed_on
     t.datetime :updated_on
     t.datetime :created_on
@@ -171,12 +194,26 @@ ActiveRecord::Schema.define do
     t.integer :user_id
   end
 
+  create_table :journal_details do |t|
+    t.integer :journal_id
+    t.string :property
+    t.string :prop_key
+    t.string :old_value
+    t.string :value
+  end
+
   create_table :user_preferences do |t|
     t.integer :user_id
   end
 
   create_table :attachments do |t|
+    t.integer :container_id
+    t.string :container_type
     t.string :filename
+    t.integer :filesize
+    t.string :content_type
+    t.string :disk_filename
+    t.datetime :created_on
   end
 end
 
@@ -194,7 +231,8 @@ end
   ResetConversationModeToExplicitMarks,
   AddUniquenessGuardsForTgChatSync,
   AddSyncKeyToTgChatSyncedMessages,
-  AddClosureFieldsToTgChatIssueTopics
+  AddClosureFieldsToTgChatIssueTopics,
+  FixSyncedMessageIndexesForJournalAttachments
 ].each do |migration|
   migration.new.migrate(:up)
 end
@@ -205,5 +243,9 @@ $LOAD_PATH.unshift root
 
 require 'redmine_tg_chat'
 
+ActiveJob::Base.queue_adapter = :test
+
 Dir[File.join(root, 'app/models/*.rb')].sort.each { |file| require file }
 Dir[File.join(root, 'app/jobs/*.rb')].sort.each { |file| require file }
+
+RedmineTgChat.apply_patches!
