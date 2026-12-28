@@ -150,23 +150,31 @@ module RedmineOrgSync
     def forms
       html.scan(/<form\b[^>]*>.*?<\/form>/im).filter_map do |body|
         tag = body[/\A<form\b([^>]*)>/i, 1].to_s
-        action = attribute(tag, 'action') || ''
+        action = CGI.unescapeHTML(attribute(tag, 'action') || '')
         method = (attribute(tag, 'method') || 'get').downcase
+        enctype = (attribute(tag, 'enctype') || 'application/x-www-form-urlencoded').downcase
         fields = parse_fields(body)
         authenticity = fields.find { |f| f[:name] == 'authenticity_token' }&.fetch(:value, nil)
-        { action: action, method: method, fields: fields, authenticity_token: authenticity || csrf_token }
+        {
+          action: action,
+          method: method,
+          enctype: enctype,
+          fields: fields,
+          authenticity_token: authenticity || csrf_token
+        }
       end
     end
 
     def page_links
       html.scan(/<a\b([^>]*)>(.*?)<\/a>/im).filter_map do |attrs, text|
         href = attribute(attrs, 'href')
-        { href: href, text: CGI.unescapeHTML(text.gsub(/<[^>]+>/, '').strip) } if href
+        { href: CGI.unescapeHTML(href), text: CGI.unescapeHTML(text.gsub(/<[^>]+>/, '').strip) } if href
       end
     end
 
     def published_versions
       versions = html.scan(/<h[1-6]\b[^>]*id=["']([^"']+)['"]/i).flatten
+      versions += html.scan(/<h4\b[^>]*>\s*([0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-[0-9A-Za-z.-]+)?)\b/i).flatten
       versions += html.scan(/<entry\b.*?<title[^>]*>([^<]+)<\/title>/im).flatten.map(&:strip)
       versions.uniq
     end
@@ -181,31 +189,70 @@ module RedmineOrgSync
     end
 
     def parse_fields(body)
+      labels = parse_labels(body) + parse_labels(html)
       fields = []
-      body.scan(/<input\b([^>]*)>/i).each do |capture|
-        attrs = capture.is_a?(Array) ? capture.first.to_s : capture.to_s
+
+      body.to_enum(:scan, /<input\b([^>]*)>/i).each do
+        match = Regexp.last_match
+        attrs = match[1].to_s
         name = attribute(attrs, 'name')
         next unless name
+
         fields << {
           name: name,
           type: (attribute(attrs, 'type') || 'text').downcase,
           value: CGI.unescapeHTML(attribute(attrs, 'value') || ''),
           checked: /\bchecked\b/i.match?(attrs),
-          label: input_label(attrs, name),
+          label: resolve_label(labels, body, match.begin(0), attrs),
           attrs: attrs
         }
       end
-      body.scan(/<textarea\b([^>]*)>(.*?)<\/textarea>/im).each do |attrs, value|
-        name = attribute(attrs, 'name')
-        fields << { name: name, type: 'textarea', value: CGI.unescapeHTML(value), checked: false, label: input_label(attrs, name), attrs: attrs } if name
-      end
-      body.scan(/<select\b([^>]*)>(.*?)<\/select>/im).each do |attrs, inner|
+
+      body.to_enum(:scan, /<textarea\b([^>]*)>(.*?)<\/textarea>/im).each do
+        match = Regexp.last_match
+        attrs = match[1].to_s
+        value = match[2].to_s
         name = attribute(attrs, 'name')
         next unless name
-        inner.scan(/<option\b([^>]*)>(.*?)<\/option>/im).each do |option_attrs, text|
-          fields << { name: name, type: 'option', value: CGI.unescapeHTML(attribute(option_attrs, 'value') || text.gsub(/<[^>]+>/, '').strip), checked: /\bselected/i.match?(option_attrs), label: CGI.unescapeHTML(text.gsub(/<[^>]+>/, '').strip), attrs: option_attrs }
-        end
+
+        fields << {
+          name: name,
+          type: 'textarea',
+          value: CGI.unescapeHTML(value),
+          checked: false,
+          label: resolve_label(labels, body, match.begin(0), attrs),
+          attrs: attrs
+        }
       end
+
+      body.to_enum(:scan, /<select\b([^>]*)>(.*?)<\/select>/im).each do
+        match = Regexp.last_match
+        attrs = match[1].to_s
+        inner = match[2].to_s
+        name = attribute(attrs, 'name')
+        next unless name
+
+        multiple = /\bmultiple\b/i.match?(attrs)
+        options = []
+        inner.scan(/<option\b([^>]*)>(.*?)<\/option>/im).each do |option_attrs, text|
+          clean_text = CGI.unescapeHTML(text.gsub(/<[^>]+>/, '').strip)
+          raw_val = attribute(option_attrs, 'value')
+          options << {
+            name: name,
+            type: 'option',
+            multiple: multiple,
+            value: raw_val.nil? ? clean_text : CGI.unescapeHTML(raw_val),
+            checked: /\bselected\b/i.match?(option_attrs),
+            label: clean_text,
+            attrs: option_attrs
+          }
+        end
+        if !multiple && options.any? && options.none? { |opt| opt[:checked] }
+          options.first[:checked] = true
+        end
+        fields.concat(options)
+      end
+
       fields
     end
 
@@ -217,12 +264,36 @@ module RedmineOrgSync
 
     private
 
-    def input_label(attrs, name)
-      id = attribute(attrs, 'id')
-      if id && (label = html.match(/<label[^>]+for=["']#{Regexp.escape(id)}["'][^>]*>(.*?)<\/label>/im))
-        return CGI.unescapeHTML(label[1].gsub(/<[^>]+>/, '').strip)
+    def parse_labels(source)
+      list = []
+      source.to_enum(:scan, /<label\b([^>]*)>(.*?)<\/label>/im).each do
+        match = Regexp.last_match
+        attrs = match[1].to_s
+        text = CGI.unescapeHTML(match[2].gsub(/<[^>]+>/, ' ').gsub(/\s+/, ' ').strip)
+        list << {
+          source: source,
+          begin_pos: match.begin(0),
+          end_pos: match.end(0),
+          for_id: attribute(attrs, 'for'),
+          text: text
+        }
       end
-      html.scan(/<label\b[^>]*>(.*?)<\/label>/im).flatten.find { |text| text =~ /#{Regexp.escape(name.split(/[\[\]]+/).last.to_s)}/i }.then { |text| text && CGI.unescapeHTML(text.gsub(/<[^>]+>/, '').strip) }
+      list
+    end
+
+    def resolve_label(labels, body, pos, attrs)
+      enclosing = labels.find do |lbl|
+        lbl[:source].equal?(body) && lbl[:begin_pos] <= pos && pos < lbl[:end_pos] && !lbl[:text].empty?
+      end
+      return enclosing[:text] if enclosing
+
+      id = attribute(attrs, 'id')
+      if id && !id.empty?
+        by_for = labels.find { |lbl| lbl[:for_id] == id && !lbl[:text].empty? }
+        return by_for[:text] if by_for
+      end
+
+      nil
     end
   end
 
@@ -233,9 +304,9 @@ module RedmineOrgSync
 
     def initialize(base_url:, username: nil, password: nil, session_cookie: nil, transport: nil, out: $stdout)
       @base_url = base_url
-      @username = username
-      @password = password
-      @session_cookie = session_cookie
+      @username = username.to_s.strip
+      @password = password.to_s.sub(/\r?\n\z/, '')
+      @session_cookie = normalize_session_cookie(session_cookie)
       @transport = transport
       @out = out
       @logs = []
@@ -249,25 +320,30 @@ module RedmineOrgSync
 
     def login
       return log('Using REDMINE_ORG_SESSION_COOKIE') if @session_cookie && !@session_cookie.empty?
-      raise 'REDMINE_ORG_USERNAME and REDMINE_ORG_PASSWORD are required unless REDMINE_ORG_SESSION_COOKIE is set' if @username.to_s.empty? || @password.to_s.empty?
+      raise 'REDMINE_ORG_USERNAME and REDMINE_ORG_PASSWORD are required unless REDMINE_ORG_SESSION_COOKIE is set' if @username.empty? || @password.empty?
 
       login_response = get('/login')
       parser = HtmlFormParser.new(login_response.body)
-      form = parser.forms.find { |f| f[:fields].any? { |field| field[:name] == 'username' } }
+      form = parser.forms.find { |f| f[:method] == 'post' && f[:fields].any? { |field| field[:name] == 'username' } }
+      form ||= parser.forms.find { |f| f[:fields].any? { |field| field[:name] == 'username' } }
       raise 'Login form was not found' unless form
 
       pairs = form_pairs(form)
       pairs = replace_pair(pairs, 'username', @username)
       pairs = replace_pair(pairs, 'password', @password)
+      submit_field = form[:fields].find { |f| f[:type] == 'submit' && f[:name] && !f[:name].empty? }
+      pairs << [submit_field[:name], submit_field[:value]] if submit_field
       action = absolute(form[:action].to_s.empty? ? '/login' : form[:action])
-      response = post(action, pairs)
-      location = response_headers(response)['location'].to_s
-      if location.include?('twofa')
+      response = post(action, pairs, referer: login_response.url)
+      location = response_header(response, 'location').to_s
+      body = response.body.to_s
+      if location.include?('twofa') || body.include?('twofa_code')
         raise 'Redmine login requires 2FA. Set REDMINE_ORG_SESSION_COOKIE from an authenticated browser session.'
       end
-      body = response_body(response)
       if location.empty? && (body.include?('Invalid user or password') || HtmlFormParser.new(body).forms.any? { |f| f[:fields].any? { |field| field[:name] == 'username' } })
-        raise 'Redmine login failed: invalid username or password'
+        flash_errors = HtmlFormParser.new(body).errors
+        detail = flash_errors.empty? ? 'invalid username or password (or CSRF/session rejected)' : flash_errors.join('; ')
+        raise "Redmine login failed (HTTP #{response.status}): #{detail}"
       end
       log('Logged in to redmine.org')
     end
@@ -279,7 +355,7 @@ module RedmineOrgSync
     def dry_run(metadata)
       login
       page = get("/plugins/#{metadata[:plugin_id]}")
-      edit_page = get("/plugins/#{metadata[:plugin_id]}/edit")
+      edit_page = get_authenticated("/plugins/#{metadata[:plugin_id]}/edit")
       plan_plugin(edit_page, metadata)
       atom = get("/plugins/#{metadata[:plugin_id]}.atom")
       parser = HtmlFormParser.new(page.body + atom.body)
@@ -287,14 +363,14 @@ module RedmineOrgSync
         log("Version #{metadata[:version]} is already published")
       else
         new_version_path = discover_new_version_path(page.body, metadata[:plugin_id])
-        new_page = get(new_version_path)
+        new_page = get_authenticated(new_version_path)
         plan_version(new_page, metadata)
       end
     end
 
     def sync(metadata)
       login
-      edit_page = get("/plugins/#{metadata[:plugin_id]}/edit")
+      edit_page = get_authenticated("/plugins/#{metadata[:plugin_id]}/edit")
       plan = plan_plugin(edit_page, metadata)
       post_plan(edit_page, plan) unless plan.empty?
 
@@ -305,34 +381,68 @@ module RedmineOrgSync
         log("Version #{metadata[:version]} is already published")
       else
         new_version_path = discover_new_version_path(page.body, metadata[:plugin_id])
-        new_page = get(new_version_path)
+        log("Opening new version form at #{new_version_path}")
+        new_page = get_authenticated(new_version_path)
         post_plan(new_page, plan_version(new_page, metadata), submit: true)
       end
+    end
+
+    def get_authenticated(path)
+      resp = get(path)
+      if resp.url && resp.url.path == '/login'
+        raise "Authentication expired or rejected when requesting #{path} (redirected to /login)"
+      end
+      if resp.status.to_i >= 400
+        raise "HTTP #{resp.status} when requesting #{path}"
+      end
+      resp
     end
 
     def discover_new_version_path(plugin_html, plugin_id)
       links = HtmlFormParser.new(plugin_html).page_links
       discovered = links.find do |link|
         href = link[:href].to_s
-        href.include?("/plugins/#{plugin_id}/") && href.match?(/(?:versions\/new|add_version|new_version)/i)
+        text = link[:text].to_s
+        (href.include?("/plugins/#{plugin_id}/") && href.match?(/(?:versions\/new|add_version|new_version|releases\/new)/i)) ||
+          (!href.start_with?('/projects/', '/issues/', '/account/') && text.match?(/\b(?:new|add)\s+(?:version|release)\b/i))
       end
       discovered ? discovered[:href] : "/plugins/#{plugin_id}/versions/new"
     end
 
     def plan_plugin(page, metadata)
       parser = HtmlFormParser.new(page.body)
-      form = parser.forms.find { |f| f[:fields].any? { |field| %w[name description notes url repository].any? { |suffix| field[:name].to_s.end_with?("[#{suffix}]", "[#{suffix}_url]") } } } or raise 'Plugin edit form was not found'
+      post_forms = parser.forms.select { |f| f[:method] == 'post' }
+      candidates = post_forms.empty? ? parser.forms : post_forms
+      form = candidates.find do |f|
+        f[:fields].any? do |field|
+          %w[name description notes install_notes installation_notes url website repository repository_url].any? do |suffix|
+            field[:name].to_s.end_with?("[#{suffix}]")
+          end
+        end
+      end
+      unless form
+        summary = parser.forms.map { |f| "#{f[:method].upcase} #{f[:action]} (#{f[:fields].map { |fl| fl[:name] }.join(',')})" }.join('; ')
+        raise "Plugin edit form was not found on #{page.url || '/edit'} (forms: #{summary})"
+      end
+
+      log_form_schema('plugin_edit', form)
       target = {
-        name: metadata[:name], description: metadata[:description_textile], notes: metadata[:installation_notes_textile],
-        installation_notes: metadata[:installation_notes_textile], url: metadata[:website], website: metadata[:website],
-        repository: metadata[:repository], repository_url: metadata[:repository]
+        name: metadata[:name],
+        description: metadata[:description_textile],
+        notes: metadata[:installation_notes_textile],
+        install_notes: metadata[:installation_notes_textile],
+        installation_notes: metadata[:installation_notes_textile],
+        url: metadata[:website],
+        website: metadata[:website],
+        repository: metadata[:repository],
+        repository_url: metadata[:repository]
       }
       scalar_changes = []
       form[:fields].each do |field|
-        next if %w[submit button checkbox radio].include?(field[:type])
+        next if %w[submit button reset image file checkbox radio option].include?(field[:type])
         suffix = field[:name].to_s[/\[([^\]]+)\]\z/, 1]
         wanted = suffix ? target[suffix.to_sym] : nil
-        if wanted && field[:value].to_s != wanted
+        if wanted && normalize_newlines(field[:value]) != normalize_newlines(wanted)
           scalar_changes << [field[:name], wanted]
           log("PLAN plugin #{field[:name]}: updated")
         end
@@ -345,19 +455,32 @@ module RedmineOrgSync
 
     def plan_version(page, metadata)
       parser = HtmlFormParser.new(page.body)
-      form = parser.forms.find { |f| f[:fields].any? { |field| field[:name].to_s =~ /version|name|description|changelog|notes/i } } or raise 'Plugin version form was not found'
+      post_forms = parser.forms.select { |f| f[:method] == 'post' }
+      candidates = post_forms.empty? ? parser.forms : post_forms
+      form = candidates.find { |f| f[:fields].any? { |field| field[:name].to_s =~ /version|name|description|changelog|notes/i } }
+      unless form
+        summary = parser.forms.map { |f| "#{f[:method].upcase} #{f[:action]} (#{f[:fields].map { |fl| fl[:name] }.join(',')})" }.join('; ')
+        raise "Plugin version form was not found on #{page.url || '/versions/new'} (forms: #{summary})"
+      end
+
+      log_form_schema('plugin_version', form)
       scalar_changes = []
+      has_explicit_version_field = form[:fields].any? { |f| f[:name].to_s.end_with?('[version]') || f[:name].to_s == 'version' }
       form[:fields].each do |field|
-        next if %w[submit button checkbox radio].include?(field[:type])
+        next if %w[submit button reset image file checkbox radio option].include?(field[:type])
         name = field[:name].to_s
-        suffix = name[/\[([^\]]+)\]\z/, 1]
+        suffix = name[/\[([^\]]+)\]\z/, 1] || name
         wanted = case suffix
-                 when 'name', 'version' then metadata[:version]
-                 when 'description', 'changelog', 'notes' then metadata[:changelog_textile]
+                 when 'version', 'number'
+                   metadata[:version]
+                 when 'name'
+                   has_explicit_version_field ? nil : metadata[:version]
+                 when 'description', 'changelog', 'notes', 'comment', 'comments'
+                   metadata[:changelog_textile]
                  end
-        if wanted && field[:value].to_s != wanted
+        if wanted && normalize_newlines(field[:value]) != normalize_newlines(wanted)
           scalar_changes << [name, wanted]
-          log("PLAN version #{name}: #{wanted.inspect}")
+          log("PLAN version #{name}: #{wanted.lines.first.to_s.strip.inspect}")
         end
       end
       compat = compatibility_plan(form[:fields], metadata[:compatible_versions])
@@ -365,23 +488,29 @@ module RedmineOrgSync
     end
 
     def compatibility_plan(fields, wanted_versions)
-      version_checkboxes = fields.select do |f|
-        f[:type] == 'checkbox' && (
+      candidates = fields.select do |f|
+        (f[:type] == 'checkbox' || (f[:type] == 'option' && f[:multiple])) && (
           f[:label].to_s.match?(/\b\d+\.\d+(?:\.x|\.\*)?\b/i) ||
-          f[:name].to_s.match?(/compat|redmine_version/i)
+          f[:value].to_s.match?(/\A\d+\.\d+(?:\.x|\.\*)?\z/i) ||
+          f[:name].to_s.match?(/compat|redmine_version|version_ids/i)
         )
       end
-      return { managed_names: [], selected_pairs: [], changed: false } if version_checkboxes.empty?
+      return { managed_names: [], selected_pairs: [], changed: false } if candidates.empty?
 
       selected_pairs = []
       changed = false
-      version_checkboxes.each do |field|
+      candidates.each do |field|
         label = field[:label].to_s
-        should_check = wanted_versions.any? { |version| label.match?(/\b#{Regexp.escape(version)}\b/) }
+        val = field[:value].to_s
+        should_check = wanted_versions.any? do |version|
+          pattern = /\b#{Regexp.escape(version)}\b/i
+          label.match?(pattern) || val.casecmp?(version)
+        end
         selected_pairs << [field[:name], field[:value]] if should_check
         if field[:checked] != should_check
           changed = true
-          log("PLAN compatibility #{label.empty? ? field[:value] : label}: #{should_check ? 'checked' : 'unchecked'}")
+          display = label.empty? ? val : label
+          log("PLAN compatibility #{display}: #{should_check ? 'checked' : 'unchecked'}")
         end
       end
 
@@ -390,7 +519,7 @@ module RedmineOrgSync
       end
 
       {
-        managed_names: version_checkboxes.map { |f| f[:name] }.uniq,
+        managed_names: candidates.map { |f| f[:name] }.uniq,
         selected_pairs: selected_pairs,
         changed: changed
       }
@@ -407,34 +536,39 @@ module RedmineOrgSync
       return unless submit || has_changes
 
       form = plan[:form]
-      pairs = form_pairs(form, exclude_checkbox_names: plan[:compatibility][:managed_names])
+      pairs = form_pairs(form, exclude_names: plan[:compatibility][:managed_names])
       plan[:scalar_changes].each do |name, value|
         pairs = replace_pair(pairs, name, value)
       end
       pairs.concat(plan[:compatibility][:selected_pairs])
 
-      action_path = form[:action].to_s.empty? ? (page.respond_to?(:url) ? page.url.to_s : '/plugins') : form[:action]
+      action_path = form[:action].to_s.empty? ? (page.respond_to?(:url) && page.url ? page.url.to_s : '/plugins') : form[:action]
       action = absolute(action_path)
       log("Submitting #{action.path}")
-      response = post(action, pairs)
+      response = post(action, pairs, enctype: form[:enctype], referer: page.respond_to?(:url) ? page.url : nil)
       errs = HtmlFormParser.new(response.body).errors
-      raise "redmine.org rejected #{action.path}: #{errs.join('; ')}" unless errs.empty?
+      raise "redmine.org rejected #{action.path} (HTTP #{response.status}): #{errs.join('; ')}" unless errs.empty?
+      if response.status.to_i >= 400
+        raise "redmine.org returned HTTP #{response.status} for #{action.path}"
+      end
 
       response
     end
 
-    def form_pairs(form, exclude_checkbox_names: [])
+    def form_pairs(form, exclude_names: [])
       pairs = []
       form[:fields].each do |field|
-        next if %w[submit button].include?(field[:type])
-        if field[:type] == 'checkbox'
-          next if exclude_checkbox_names.include?(field[:name])
-          pairs << [field[:name], field[:value]] if field[:checked]
-        elsif %w[radio option].include?(field[:type])
+        next if %w[submit button reset image file].include?(field[:type])
+        next if exclude_names.include?(field[:name])
+
+        if %w[checkbox radio option].include?(field[:type])
           pairs << [field[:name], field[:value]] if field[:checked]
         else
           pairs << [field[:name], field[:value]]
         end
+      end
+      if form[:authenticity_token] && pairs.none? { |k, _| k == 'authenticity_token' }
+        pairs.unshift(['authenticity_token', form[:authenticity_token]])
       end
       pairs
     end
@@ -454,57 +588,110 @@ module RedmineOrgSync
     end
 
     def absolute(path_or_uri)
-      uri = URI.parse(path_or_uri)
+      uri = URI.parse(path_or_uri.to_s)
       return uri if uri.absolute?
-      URI.join(@base_url.end_with?('/') ? @base_url : "#{@base_url}/", path_or_uri.start_with?('/') ? path_or_uri : "/#{path_or_uri}")
+      URI.join(@base_url.end_with?('/') ? @base_url : "#{@base_url}/", path_or_uri.to_s.start_with?('/') ? path_or_uri.to_s : "/#{path_or_uri}")
     end
 
     def get(path)
       uri = absolute(path)
+      redirects = 0
       response = @transport ? @transport.get(uri, request_headers) : http_request(:get, uri)
-      remember_cookies(response_headers(response))
+      remember_cookies(response)
       while response_is_redirect?(response)
-        location = response_headers(response)['location'] or break
+        location = response_header(response, 'location')
+        break if location.nil? || location.empty?
+
+        redirects += 1
+        raise 'Too many HTTP redirects' if redirects > 10
+
         uri = URI.join(uri, location)
         raise 'Refusing redirect outside www.redmine.org' unless uri.host == URI.parse(@base_url).host
         response = @transport ? @transport.get(uri, request_headers) : http_request(:get, uri)
-        remember_cookies(response_headers(response))
+        remember_cookies(response)
       end
-      Response.new(response_body(response), response_headers(response), uri)
+      Response.new(response_body(response), response_headers(response), uri, response_status(response))
     end
 
-    def post(uri, pairs)
+    def post(uri, pairs, enctype: nil, referer: nil)
       uri = uri.is_a?(URI) ? uri : absolute(uri)
-      raise 'Refusing POST outside www.redmine.org' unless uri.host == URI.parse(@base_url).host
-      body = URI.encode_www_form(pairs)
-      response = @transport ? @transport.post(uri, body, request_headers.merge('Content-Type' => 'application/x-www-form-urlencoded')) : http_request(:post, uri, body)
-      remember_cookies(response_headers(response))
-      Response.new(response_body(response), response_headers(response), uri)
+      base_uri = URI.parse(@base_url)
+      raise 'Refusing POST outside www.redmine.org' unless uri.host == base_uri.host
+
+      body, content_type = encode_form_body(pairs, enctype)
+      extra_headers = {
+        'Content-Type' => content_type,
+        'Origin' => "#{base_uri.scheme}://#{base_uri.host}#{base_uri.port && ![80, 443].include?(base_uri.port) ? ":#{base_uri.port}" : ''}"
+      }
+      extra_headers['Referer'] = referer.to_s if referer && !referer.to_s.empty?
+
+      response = if @transport
+                   @transport.post(uri, body, request_headers.merge(extra_headers))
+                 else
+                   http_request(:post, uri, body, extra_headers)
+                 end
+      remember_cookies(response)
+      Response.new(response_body(response), response_headers(response), uri, response_status(response))
     end
 
-    def http_request(method, uri, body = nil)
-      Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == 'https', verify_mode: OpenSSL::SSL::VERIFY_PEER) do |http|
+    def encode_form_body(pairs, enctype)
+      if enctype.to_s.downcase.include?('multipart/form-data')
+        boundary = "----RedmineOrgSyncBoundary#{OpenSSL::Random.random_bytes(12).unpack1('H*')}"
+        parts = pairs.map do |name, value|
+          escaped_name = name.to_s.gsub('"', '%22')
+          "--#{boundary}\r\nContent-Disposition: form-data; name=\"#{escaped_name}\"\r\n\r\n#{value}\r\n"
+        end
+        ["#{parts.join}--#{boundary}--\r\n", "multipart/form-data; boundary=#{boundary}"]
+      else
+        [URI.encode_www_form(pairs), 'application/x-www-form-urlencoded']
+      end
+    end
+
+    def http_request(method, uri, body = nil, extra_headers = {})
+      Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == 'https', verify_mode: OpenSSL::SSL::VERIFY_PEER, open_timeout: 15, read_timeout: 30) do |http|
         request = method == :get ? Net::HTTP::Get.new(uri.request_uri) : Net::HTTP::Post.new(uri.request_uri)
-        request_headers.each { |key, value| request[key] = value }
+        request_headers.merge(extra_headers).each { |key, value| request[key] = value }
         request.body = body if body
         http.request(request)
       end
     end
 
     def request_headers
-      headers = { 'User-Agent' => 'redmine_tg_chat-redmine-org-sync/0.1.1', 'Accept' => 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' }
-      headers['Cookie'] = @cookies.map { |k, v| "#{k}=#{v}" }.join('; ') unless @cookies.empty?
-      if @session_cookie && !@session_cookie.empty?
-        headers['Cookie'] = [headers['Cookie'], @session_cookie].compact.reject(&:empty?).join('; ')
-      end
+      headers = {
+        'User-Agent' => 'redmine_tg_chat-redmine-org-sync/0.1.1',
+        'Accept' => 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
+      }
+      cookie_parts = @cookies.map { |k, v| "#{k}=#{v}" }
+      cookie_parts << @session_cookie if @session_cookie && !@session_cookie.empty?
+      headers['Cookie'] = cookie_parts.join('; ') unless cookie_parts.empty?
       headers
     end
 
-    def remember_cookies(headers)
-      Array(headers['set-cookie']).each do |cookie|
-        pair = cookie.split(';').first
+    def remember_cookies(response)
+      raw_cookies = if response.respond_to?(:get_fields)
+                      Array(response.get_fields('set-cookie'))
+                    else
+                      Array(response_headers(response)['set-cookie'])
+                    end
+      raw_cookies.each do |cookie|
+        pair = cookie.to_s.split(';').first.to_s
         key, value = pair.split('=', 2)
-        @cookies[key] = value if key && value
+        next unless key && !key.empty?
+
+        if value.nil? || value.empty?
+          @cookies.delete(key)
+        else
+          @cookies[key] = value
+        end
+      end
+    end
+
+    def response_header(response, name)
+      if response.is_a?(Net::HTTPResponse)
+        response[name]
+      else
+        value = response_headers(response)[name.to_s.downcase]
+        value.is_a?(Array) ? value.first : value
       end
     end
 
@@ -519,18 +706,48 @@ module RedmineOrgSync
     end
 
     def response_body(response)
-      response.respond_to?(:body) ? response.body : ''
+      response.respond_to?(:body) ? response.body.to_s : ''
+    end
+
+    def response_status(response)
+      if response.respond_to?(:code)
+        response.code.to_i
+      elsif response.respond_to?(:status) && response.status
+        response.status.to_i
+      else
+        200
+      end
     end
 
     def response_is_redirect?(response)
-      response.respond_to?(:status) ? (300..399).cover?(response.status.to_i) : response.is_a?(Net::HTTPRedirection)
+      (300..399).cover?(response_status(response)) || response.is_a?(Net::HTTPRedirection)
     end
 
-    Response = Struct.new(:body, :headers, :url)
+    def normalize_newlines(text)
+      text.to_s.gsub("\r\n", "\n")
+    end
+
+    def normalize_session_cookie(raw)
+      str = raw.to_s.strip
+      return '' if str.empty?
+      str = str.sub(/\Acookie:\s*/i, '')
+      str.include?('=') ? str : "_redmine_session=#{str}"
+    end
+
+    def log_form_schema(kind, form)
+      fields_desc = form[:fields].map do |f|
+        lbl = f[:label] ? "(#{f[:label]})" : ''
+        "#{f[:name]}:#{f[:type]}#{lbl}"
+      end.uniq.join(', ')
+      log("Discovered #{kind} form: #{form[:method].upcase} #{form[:action]} [#{form[:enctype]}] fields=[#{fields_desc}]")
+    end
+
+    Response = Struct.new(:body, :headers, :url, :status)
   end
 
   class Cli
     def self.run(argv)
+      client = nil
       options = { check: false, render: false, dry_run: false, sync: false, require_credentials: false, skip_if_unconfigured: false }
       parser = OptionParser.new do |opts|
         opts.on('--check') { options[:check] = true }
@@ -584,11 +801,27 @@ module RedmineOrgSync
       options[:sync] ? client.sync(metadata) : client.dry_run(metadata)
       0
     rescue ValidationError, OptionParser::ParseError, Net::HTTPError, OpenSSL::SSL::SSLError, URI::InvalidURIError => e
-      warn "Validation/sync error: #{e.message}"
+      report_failure("Validation/sync error: #{e.class}: #{e.message}", client)
       1
     rescue StandardError => e
-      warn "Sync error: #{e.message}"
+      report_failure("Sync error: #{e.class}: #{e.message}", client)
       1
+    end
+
+    def self.report_failure(message, client = nil)
+      clean = message.to_s.gsub(/[\r\n]+/, ' ').strip
+      warn clean
+      puts "::error::#{clean}" if ENV['GITHUB_ACTIONS'] == 'true'
+      if (summary = ENV['GITHUB_STEP_SUMMARY']) && !summary.empty?
+        File.open(summary, 'a') do |file|
+          file.puts("## redmine.org sync error\n\n`#{clean}`")
+          if client && client.logs.any?
+            file.puts("\n### Step trace\n```text")
+            client.logs.last(20).each { |entry| file.puts(entry) }
+            file.puts('```')
+          end
+        end
+      end
     end
   end
 end
