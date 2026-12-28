@@ -114,7 +114,8 @@ end
 # GitHub workflow validation
 Dir.glob(File.join(root, '.github/workflows/*.{yml,yaml}')).sort.each do |path|
   rel = path.delete_prefix("#{root}/")
-  data = YAML.safe_load(File.read(path), aliases: true)
+  raw = File.read(path)
+  data = YAML.safe_load(raw, aliases: true)
   on_cfg = data['on'] || data[true] || {}
   if on_cfg.is_a?(Hash) && on_cfg['push'].is_a?(Hash) &&
      on_cfg['push'].key?('branches') && on_cfg['push'].key?('tags')
@@ -122,6 +123,11 @@ Dir.glob(File.join(root, '.github/workflows/*.{yml,yaml}')).sort.each do |path|
   end
   unless data.is_a?(Hash) && data.key?('permissions')
     finding(findings, rel, 1, 'GitHub Actions workflow must declare explicit top-level permissions')
+  end
+  raw.each_line.with_index(1) do |line, line_number|
+    if line =~ %r{uses:\s*actions/checkout@v([1-5])\b}
+      finding(findings, rel, line_number, "actions/checkout@v#{$1} does not support SHA-256 Git repositories; use actions/checkout@v6 or newer")
+    end
   end
 end
 

@@ -19,7 +19,7 @@ jobs:
       matrix:
         ruby: ['3.2', '3.3', '3.4']
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: ${{ matrix.ruby }}
@@ -39,7 +39,7 @@ jobs:
   security:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: '3.4'
@@ -50,14 +50,19 @@ jobs:
         run: |
           gem install --no-document brakeman
           brakeman --no-pager --force --rails7 -x ForgerySetting
-      - name: Install pinned Gitleaks
+      - name: Run Gitleaks secret scan
         run: |
-          curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.30.0/gitleaks_8.30.0_linux_x64.tar.gz | tar -xz gitleaks
-          ./gitleaks git --redact --no-banner .
-      - name: Trivy filesystem scan
-        uses: aquasecurity/trivy-action@0.28.0
-        with:
-          scan-type: fs
-          scanners: vuln,secret,misconfig
-          severity: HIGH,CRITICAL
-          exit-code: '1'
+          tmpdir=$(mktemp -d)
+          curl -sSfL -o "$tmpdir/gitleaks.tar.gz" https://github.com/gitleaks/gitleaks/releases/download/v8.30.0/gitleaks_8.30.0_linux_x64.tar.gz
+          echo "79a3ab579b53f71efd634f3aaf7e04a0fa0cf206b7ed434638d1547a2470a66e  $tmpdir/gitleaks.tar.gz" | sha256sum -c -
+          tar -xz -C "$tmpdir" -f "$tmpdir/gitleaks.tar.gz" gitleaks
+          "$tmpdir/gitleaks" git --redact --no-banner .
+          rm -rf "$tmpdir"
+      - name: Run Trivy filesystem scan
+        run: |
+          tmpdir=$(mktemp -d)
+          curl -sSfL -o "$tmpdir/trivy.tar.gz" https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz
+          echo "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6  $tmpdir/trivy.tar.gz" | sha256sum -c -
+          tar -xz -C "$tmpdir" -f "$tmpdir/trivy.tar.gz" trivy
+          "$tmpdir/trivy" fs --scanners vuln,secret,misconfig --severity HIGH,CRITICAL --ignorefile .trivyignore.yaml --exit-code 1 .
+          rm -rf "$tmpdir"

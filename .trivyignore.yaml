@@ -1,0 +1,5 @@
+misconfigurations:
+  - id: DS-0002
+    paths:
+      - test/Dockerfile.test
+    statement: Local rootless Podman test runner maps container UID 0 to the unprivileged host user for /gemcache and /workspace.
