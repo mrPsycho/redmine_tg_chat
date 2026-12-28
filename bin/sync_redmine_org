@@ -24,6 +24,7 @@ fi
 exec $CONTAINER run --rm \
   -e REDMINE_ORG_USERNAME \
   -e REDMINE_ORG_PASSWORD \
+  -e REDMINE_ORG_TOTP_SECRET \
   -e REDMINE_ORG_SESSION_COOKIE \
   -v "$ROOT:/workspace:Z" \
   -w /workspace \

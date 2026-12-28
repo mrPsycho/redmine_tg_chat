@@ -26,7 +26,7 @@ Redmine TG Chat connects Redmine projects and issues with Telegram supergroup fo
 
 GitHub Actions runs automated tests for Ruby 3.2, 3.3, and 3.4 in `.github/workflows/ci.yml`. The `bin/security_audit` script validates Ruby and ERB syntax, scans the application for unsafe execution and SQL patterns, checks authentication guards and leaked secrets, and is also run by CI. Brakeman, Gitleaks, and Trivy provide additional security checks.
 
-The `.github/workflows/redmine_org_sync.yml` workflow validates and synchronizes the plugin metadata and version to `https://www.redmine.org/plugins/redmine_tg_chat` after relevant pushes, tags, releases, or manual runs. Configure repository secrets `REDMINE_ORG_USERNAME` and `REDMINE_ORG_PASSWORD`, or set `REDMINE_ORG_SESSION_COOKIE` instead when the account requires 2FA. The `_redmine_session` cookie is only an alternative login mechanism and must remain secret.
+The `.github/workflows/redmine_org_sync.yml` workflow validates and synchronizes the plugin metadata and version to `https://www.redmine.org/plugins/redmine_tg_chat` after relevant pushes, releases, or manual runs. Configure repository secrets `REDMINE_ORG_USERNAME` and `REDMINE_ORG_PASSWORD` (and optionally `REDMINE_ORG_TOTP_SECRET` or `REDMINE_ORG_SESSION_COOKIE` if 2FA is enabled on the account).
 
 Run `./bin/sync_redmine_org --check` offline, `./bin/sync_redmine_org --render` to inspect generated Textile, or `./bin/sync_redmine_org --dry-run` to inspect live planned changes without submitting them.
 

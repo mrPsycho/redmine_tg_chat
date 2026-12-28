@@ -58,6 +58,7 @@ jobs:
         env:
           REDMINE_ORG_USERNAME: ${{ secrets.REDMINE_ORG_USERNAME }}
           REDMINE_ORG_PASSWORD: ${{ secrets.REDMINE_ORG_PASSWORD }}
+          REDMINE_ORG_TOTP_SECRET: ${{ secrets.REDMINE_ORG_TOTP_SECRET }}
           REDMINE_ORG_SESSION_COOKIE: ${{ secrets.REDMINE_ORG_SESSION_COOKIE }}
         run: ./bin/sync_redmine_org --dry-run
 
@@ -66,6 +67,7 @@ jobs:
         env:
           REDMINE_ORG_USERNAME: ${{ secrets.REDMINE_ORG_USERNAME }}
           REDMINE_ORG_PASSWORD: ${{ secrets.REDMINE_ORG_PASSWORD }}
+          REDMINE_ORG_TOTP_SECRET: ${{ secrets.REDMINE_ORG_TOTP_SECRET }}
           REDMINE_ORG_SESSION_COOKIE: ${{ secrets.REDMINE_ORG_SESSION_COOKIE }}
         run: ./bin/sync_redmine_org --sync --skip-if-unconfigured
 
@@ -74,5 +76,6 @@ jobs:
         env:
           REDMINE_ORG_USERNAME: ${{ secrets.REDMINE_ORG_USERNAME }}
           REDMINE_ORG_PASSWORD: ${{ secrets.REDMINE_ORG_PASSWORD }}
+          REDMINE_ORG_TOTP_SECRET: ${{ secrets.REDMINE_ORG_TOTP_SECRET }}
           REDMINE_ORG_SESSION_COOKIE: ${{ secrets.REDMINE_ORG_SESSION_COOKIE }}
         run: ./bin/sync_redmine_org --sync --require-credentials

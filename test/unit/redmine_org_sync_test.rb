@@ -131,6 +131,10 @@ class RedmineOrgSyncTest < ActiveSupport::TestCase
     transport.routes['/plugins/redmine_tg_chat.atom'] = StubResponse.new('<feed><entry><title>0.1.0</title></entry></feed>')
     transport.routes['/plugins/redmine_tg_chat/edit'] = stub_edit_page
     transport.routes['/plugins/redmine_tg_chat/versions/new'] = stub_version_page
+    transport.on_post['/plugins/redmine_tg_chat/versions/new'] = lambda do
+      transport.routes['/plugins/redmine_tg_chat'] = StubResponse.new('<h4 id="0.1.1">0.1.1</h4>')
+      transport.routes['/plugins/redmine_tg_chat.atom'] = StubResponse.new('<feed><entry><title>0.1.1</title></entry></feed>')
+    end
 
     client.sync(metadata)
 
@@ -172,24 +176,29 @@ class RedmineOrgSyncTest < ActiveSupport::TestCase
     assert_equal posts_after_first['/plugins/redmine_tg_chat/versions/new'], transport.posts['/plugins/redmine_tg_chat/versions/new']
   end
 
-  StubResponse = Struct.new(:body, :headers) do
-    def initialize(body = '', headers = {})
-      super(body, headers.transform_keys(&:downcase))
+  StubResponse = Struct.new(:body, :headers, :status) do
+    def initialize(body = '', headers = {}, status = nil)
+      hdrs = headers.transform_keys(&:downcase)
+      status ||= hdrs.key?('location') ? 302 : 200
+      super(body, hdrs, status)
     end
   end
 
   class StubTransport
-    attr_reader :routes, :posts
+    attr_reader :routes, :posts, :post_responses, :on_post
     def initialize
       @routes = {}
       @posts = {}
+      @post_responses = {}
+      @on_post = {}
     end
     def get(uri, headers)
       @routes.fetch(uri.path, StubResponse.new('<html></html>'))
     end
     def post(uri, body, headers)
       @posts[uri.path] = body
-      StubResponse.new('<html></html>', 'location' => '/plugins/redmine_tg_chat')
+      @on_post[uri.path]&.call
+      @post_responses.fetch(uri.path, StubResponse.new('<html></html>', 'location' => '/plugins/redmine_tg_chat'))
     end
   end
 
@@ -301,9 +310,11 @@ class RedmineOrgSyncTest < ActiveSupport::TestCase
           when ['POST', '/plugins/redmine_tg_chat']
             write_http(sock, 302, '', 'Location' => '/plugins/redmine_tg_chat')
           when ['GET', '/plugins/redmine_tg_chat']
+            published = recorded.any? { |r| r[:method] == 'POST' && r[:path] == '/plugins/redmine_tg_chat/add_version' }
+            version_heading = published ? '<h4>0.1.1 (2026-12-28)</h4>' : '<h4>0.1.0 (2026-12-20)</h4>'
             html = <<~HTML
               <div class="contextual"><a href="/plugins/redmine_tg_chat/add_version">New version</a></div>
-              <h4>0.1.0 (2026-12-20)</h4>
+              #{version_heading}
             HTML
             write_http(sock, 200, html)
           when ['GET', '/plugins/redmine_tg_chat.atom']
@@ -393,5 +404,71 @@ class RedmineOrgSyncTest < ActiveSupport::TestCase
     headers.each { |k, v| sock.write("#{k}: #{v}\r\n") }
     sock.write("\r\n")
     sock.write(body)
+  end
+
+  def test_totp_rfc6238_and_redmine_formatted_keys
+    # ASCII "12345678901234567890" -> Base32 "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+    rfc_secret = 'GEZD GNBV GY3T QOJQ GEZD GNBV GY3T QOJQ'
+    assert_equal '287082', RedmineOrgSync::Totp.at(rfc_secret, Time.at(59))
+    assert_equal '081804', RedmineOrgSync::Totp.at(rfc_secret, Time.at(1_111_111_109))
+    assert_equal '005924', RedmineOrgSync::Totp.at(rfc_secret, Time.at(1_234_567_890))
+
+    otpauth = 'otpauth://totp/www.redmine.org:yarn?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&issuer=www.redmine.org'
+    assert_equal '287082', RedmineOrgSync::Totp.at(otpauth, Time.at(59))
+  end
+
+  def test_login_completes_totp_twofa_and_detects_unactivated_twofa
+    secret = 'GEZD GNBV GY3T QOJQ GEZD GNBV GY3T QOJQ'
+    fixed_time = Time.at(1_234_567_890) # expected TOTP: 005924
+    transport = StubTransport.new
+    transport.routes['/login'] = stub_login
+    transport.post_responses['/login'] = StubResponse.new('', 'location' => 'https://www.redmine.org/account/twofa/confirm')
+    transport.routes['/account/twofa/confirm'] = StubResponse.new(<<~HTML)
+      <form id="twofa_form" action="/account/twofa" method="post">
+        <input type="hidden" name="authenticity_token" value="twofa-csrf" />
+        <input type="text" name="twofa_code" value="" />
+        <input type="submit" name="submit_otp" value="Login" />
+      </form>
+    HTML
+    transport.post_responses['/account/twofa'] = StubResponse.new('', 'location' => 'https://www.redmine.org/my/page')
+
+    client = RedmineOrgSync::Client.new(
+      base_url: 'https://www.redmine.org',
+      username: 'yar',
+      password: 'secret',
+      totp_secret: secret,
+      transport: transport,
+      out: StringIO.new,
+      clock: -> { fixed_time }
+    )
+    client.login
+
+    twofa_pairs = URI.decode_www_form(transport.posts['/account/twofa'])
+    assert_includes twofa_pairs, ['authenticity_token', 'twofa-csrf']
+    assert_includes twofa_pairs, ['twofa_code', '005924']
+    assert_includes twofa_pairs, ['submit_otp', 'Login']
+
+    # Unactivated mandatory 2FA redirect (/my/twofa/totp/activate/confirm) raises actionable setup error
+    unactivated = StubTransport.new
+    unactivated.routes['/login'] = stub_login
+    unactivated.post_responses['/login'] = StubResponse.new('', 'location' => 'https://www.redmine.org/my/page')
+    unactivated.routes['/plugins/redmine_tg_chat/edit'] = StubResponse.new(
+      '', 'location' => 'https://www.redmine.org/my/twofa/totp/activate/confirm'
+    )
+    unactivated.routes['/my/twofa/totp/activate/confirm'] = StubResponse.new(
+      '<form action="/my/twofa/totp/activate" method="post"><input name="twofa_code" /></form>'
+    )
+    client2 = RedmineOrgSync::Client.new(
+      base_url: 'https://www.redmine.org',
+      username: 'yar',
+      password: 'secret',
+      transport: unactivated,
+      out: StringIO.new
+    )
+    err = assert_raises(RuntimeError) do
+      client2.get_authenticated('/plugins/redmine_tg_chat/edit')
+    end
+    assert_includes err.message, 'REDMINE_ORG_TOTP_SECRET'
+    assert_includes err.message, '/my/twofa/totp/activate/confirm'
   end
 end

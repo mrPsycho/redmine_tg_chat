@@ -4,10 +4,62 @@ require 'net/http'
 require 'uri'
 require 'yaml'
 require 'cgi'
+require 'date'
 require 'openssl'
 require 'optparse'
 
 module RedmineOrgSync
+  module Totp
+    BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.freeze
+
+    module_function
+
+    def extract_secret(raw)
+      str = raw.to_s.strip
+      return '' if str.empty?
+
+      if str.start_with?('otpauth://')
+        uri = URI.parse(str)
+        params = URI.decode_www_form(uri.query.to_s).to_h
+        str = params['secret'].to_s
+      end
+      str.upcase.gsub(/[\s\-=]+/, '')
+    end
+
+    def base32_decode(raw)
+      clean = extract_secret(raw)
+      raise ValidationError, 'TOTP secret is empty' if clean.empty?
+
+      bits = 0
+      bit_count = 0
+      bytes = []
+      clean.each_char do |ch|
+        val = BASE32_ALPHABET.index(ch)
+        raise ValidationError, "Invalid Base32 character in REDMINE_ORG_TOTP_SECRET: #{ch.inspect}" unless val
+
+        bits = (bits << 5) | val
+        bit_count += 5
+        if bit_count >= 8
+          bit_count -= 8
+          bytes << ((bits >> bit_count) & 0xff)
+        end
+      end
+      bytes.pack('C*')
+    end
+
+    def at(secret, time = Time.now, interval: 30, digits: 6)
+      key = base32_decode(secret)
+      counter = time.to_i / interval
+      digest = OpenSSL::HMAC.digest('SHA1', key, [counter].pack('Q>'))
+      offset = digest.getbyte(19) & 0x0f
+      binary = ((digest.getbyte(offset) & 0x7f) << 24) |
+               ((digest.getbyte(offset + 1) & 0xff) << 16) |
+               ((digest.getbyte(offset + 2) & 0xff) << 8) |
+               (digest.getbyte(offset + 3) & 0xff)
+      format("%0#{digits}d", binary % (10**digits))
+    end
+  end
+
   module Textile
     module_function
 
@@ -302,13 +354,16 @@ module RedmineOrgSync
   class Client
     attr_reader :base_url, :logs
 
-    def initialize(base_url:, username: nil, password: nil, session_cookie: nil, transport: nil, out: $stdout)
+    def initialize(base_url:, username: nil, password: nil, totp_secret: nil, session_cookie: nil, transport: nil, out: $stdout, clock: -> { Time.now }, sleeper: ->(s) { sleep(s) })
       @base_url = base_url
       @username = username.to_s.strip
       @password = password.to_s.sub(/\r?\n\z/, '')
+      @totp_secret = Totp.extract_secret(totp_secret)
       @session_cookie = normalize_session_cookie(session_cookie)
       @transport = transport
       @out = out
+      @clock = clock
+      @sleeper = sleeper
       @logs = []
       @cookies = {}
     end
@@ -337,15 +392,77 @@ module RedmineOrgSync
       response = post(action, pairs, referer: login_response.url)
       location = response_header(response, 'location').to_s
       body = response.body.to_s
-      if location.include?('twofa') || body.include?('twofa_code')
-        raise 'Redmine login requires 2FA. Set REDMINE_ORG_SESSION_COOKIE from an authenticated browser session.'
+
+      if location.include?('/my/twofa/')
+        raise twofa_activation_required_message(location)
       end
+
+      if location.include?('/account/twofa') || body.include?('twofa_code')
+        complete_twofa_login!(location.empty? ? '/account/twofa/confirm' : location)
+        return
+      end
+
       if location.empty? && (body.include?('Invalid user or password') || HtmlFormParser.new(body).forms.any? { |f| f[:fields].any? { |field| field[:name] == 'username' } })
         flash_errors = HtmlFormParser.new(body).errors
         detail = flash_errors.empty? ? 'invalid username or password (or CSRF/session rejected)' : flash_errors.join('; ')
         raise "Redmine login failed (HTTP #{response.status}): #{detail}"
       end
       log('Logged in to redmine.org')
+    end
+
+    def complete_twofa_login!(confirm_target)
+      if @totp_secret.empty?
+        raise 'www.redmine.org requires 2FA verification (/account/twofa/confirm). Add your Base32 TOTP key as GitHub Actions secret REDMINE_ORG_TOTP_SECRET (or set REDMINE_ORG_SESSION_COOKIE).'
+      end
+
+      2.times do |attempt|
+        confirm_page = get(confirm_target)
+        if confirm_page.url && confirm_page.url.path.to_s.include?('/my/twofa/')
+          raise twofa_activation_required_message(confirm_page.url.path)
+        end
+        parser = HtmlFormParser.new(confirm_page.body)
+        form = parser.forms.find { |f| f[:fields].any? { |field| field[:name] == 'twofa_code' } }
+        raise "Redmine 2FA confirmation form was not found on #{confirm_page.url}" unless form
+
+        code = Totp.at(@totp_secret, @clock.call)
+        pairs = form_pairs(form)
+        pairs = replace_pair(pairs, 'twofa_code', code)
+        submit_field = form[:fields].find { |f| f[:type] == 'submit' && f[:name] && !f[:name].empty? }
+        pairs << [submit_field[:name], submit_field[:value]] if submit_field
+        action = absolute(form[:action].to_s.empty? ? '/account/twofa' : form[:action])
+        resp = post(action, pairs, referer: confirm_page.url)
+        next_loc = response_header(resp, 'location').to_s
+
+        if !next_loc.empty? && !next_loc.include?('/account/twofa') && !next_loc.include?('/login')
+          if next_loc.include?('/my/twofa/')
+            raise twofa_activation_required_message(next_loc)
+          end
+          log('Logged in to redmine.org with TOTP 2FA')
+          return
+        end
+
+        if attempt.zero?
+          wait_seconds = 30 - (@clock.call.to_i % 30) + 1
+          log("TOTP window rejected or already used; waiting #{wait_seconds}s for next TOTP window")
+          @sleeper.call(wait_seconds)
+          confirm_target = '/account/twofa/confirm'
+        else
+          errs = HtmlFormParser.new(resp.body).errors
+          detail = errs.empty? ? 'TOTP code rejected (check REDMINE_ORG_TOTP_SECRET)' : errs.join('; ')
+          raise "Redmine 2FA verification failed: #{detail}"
+        end
+      end
+    end
+
+    def twofa_activation_required_message(target)
+      path = begin
+        URI.parse(target.to_s).path
+      rescue URI::InvalidURIError
+        target.to_s
+      end
+      "www.redmine.org mandates 2FA on your account, and 2FA is not activated yet (redirected to #{path}). " \
+        'Log in once at https://www.redmine.org/login in a browser to complete TOTP 2FA activation, ' \
+        'and save the Base32 "Plain text key" shown under the QR code into GitHub Actions secret REDMINE_ORG_TOTP_SECRET.'
     end
 
     def fetch(path)
@@ -384,6 +501,12 @@ module RedmineOrgSync
         log("Opening new version form at #{new_version_path}")
         new_page = get_authenticated(new_version_path)
         post_plan(new_page, plan_version(new_page, metadata), submit: true)
+        verify_page = get("/plugins/#{metadata[:plugin_id]}")
+        verify_atom = get("/plugins/#{metadata[:plugin_id]}.atom")
+        unless HtmlFormParser.new(verify_page.body + verify_atom.body).published_versions.include?(metadata[:version])
+          raise "Submitted version #{metadata[:version]}, but it did not appear on /plugins/#{metadata[:plugin_id]}"
+        end
+        log("Published version #{metadata[:version]} on redmine.org")
       end
     end
 
@@ -391,6 +514,12 @@ module RedmineOrgSync
       resp = get(path)
       if resp.url && resp.url.path == '/login'
         raise "Authentication expired or rejected when requesting #{path} (redirected to /login)"
+      end
+      if resp.url && resp.url.path.to_s.include?('/my/twofa/')
+        raise twofa_activation_required_message(resp.url.path)
+      end
+      if resp.url && resp.url.path.to_s.include?('/account/twofa')
+        raise 'Session requires 2FA verification (/account/twofa/confirm). Configure REDMINE_ORG_TOTP_SECRET.'
       end
       if resp.status.to_i >= 400
         raise "HTTP #{resp.status} when requesting #{path}"
@@ -477,6 +606,8 @@ module RedmineOrgSync
                    has_explicit_version_field ? nil : metadata[:version]
                  when 'description', 'changelog', 'notes', 'comment', 'comments'
                    metadata[:changelog_textile]
+                 when 'effective_date', 'release_date', 'released_on'
+                   field[:value].to_s.strip.empty? ? Date.today.iso8601 : nil
                  end
         if wanted && normalize_newlines(field[:value]) != normalize_newlines(wanted)
           scalar_changes << [name, wanted]
@@ -776,7 +907,7 @@ module RedmineOrgSync
       configured = !session.empty? || (!ENV['REDMINE_ORG_USERNAME'].to_s.empty? && !ENV['REDMINE_ORG_PASSWORD'].to_s.empty?)
 
       unless configured
-        notice = "Redmine.org sync is not configured: set REDMINE_ORG_USERNAME and REDMINE_ORG_PASSWORD, or REDMINE_ORG_SESSION_COOKIE for 2FA."
+        notice = 'Redmine.org sync is not configured: set REDMINE_ORG_USERNAME and REDMINE_ORG_PASSWORD (plus optional REDMINE_ORG_TOTP_SECRET if 2FA is enabled).'
         if options[:require_credentials]
           puts notice
           puts 'Setup: add the secrets in GitHub repository Settings > Secrets and variables > Actions.'
@@ -796,6 +927,7 @@ module RedmineOrgSync
         base_url: metadata[:base_url],
         username: ENV['REDMINE_ORG_USERNAME'],
         password: ENV['REDMINE_ORG_PASSWORD'],
+        totp_secret: ENV['REDMINE_ORG_TOTP_SECRET'],
         session_cookie: ENV['REDMINE_ORG_SESSION_COOKIE']
       )
       options[:sync] ? client.sync(metadata) : client.dry_run(metadata)
